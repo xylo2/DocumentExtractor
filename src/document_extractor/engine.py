@@ -131,6 +131,7 @@ class DocumentExtractor:
                 else self.chats.extract_json_chat(file_path, payload, allowed_chat_names)
             )
             for per, body in sorted(buckets.items()):
+                self._collect_identifiers(body, res)
                 res.documents.append(ExtractedDocument(per, "Chats", f"chat_{stem}.txt", body, file_path))
             return res
         if ext == ".vtt" and self.teams.is_teams_vtt_file(file_path):
@@ -138,6 +139,7 @@ class DocumentExtractor:
                 return res
             vtt_txt, vtt_per = self.teams.extract_teams_vtt(file_path)
             if vtt_txt:
+                self._collect_identifiers(vtt_txt, res)
                 res.documents.append(ExtractedDocument(vtt_per, "Chats", f"chat_{stem}.txt", vtt_txt, file_path))
             return res
 
@@ -165,6 +167,7 @@ class DocumentExtractor:
                     buckets = ChatFileInspector.extract_messenger_html(file_path, raw_h)
                     stem, _ = os.path.splitext(fname)
                     for per, body in sorted(buckets.items()):
+                        self._collect_identifiers(body, res)
                         res.documents.append(ExtractedDocument(per, "Chats", f"chat_{stem}.txt", body, file_path))
                 return None, None
         dispatch_map = {
@@ -193,6 +196,7 @@ class DocumentExtractor:
                     buckets = self.chats.extract_whatsapp_text(file_path, f_all.read(), allowed_chat_names)
                 stem, _ = os.path.splitext(fname)
                 for per, body in sorted(buckets.items()):
+                    self._collect_identifiers(body, res)
                     res.documents.append(ExtractedDocument(per, "Chats", f"chat_{stem}.txt", body, file_path))
             return None, None
         return self.office.extract_text_file(file_path)

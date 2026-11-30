@@ -112,7 +112,9 @@ class ChatFileInspector:
                 if m_w:
                     _add_p(m_w.group(3))
                     cnt_w += 1
-            return {"platform": "WhatsApp", "title": title, "participants": participants, "count": cnt_w} if cnt_w else None
+            m_wa_t = re.search(r"(?:avec|with)\s+(.+)$", title, re.I)
+            wa_title: str = m_wa_t.group(1).strip() if m_wa_t else title
+            return {"platform": "WhatsApp", "title": wa_title, "participants": participants, "count": cnt_w} if cnt_w else None
         if ext != ".json":
             return None
         try:
@@ -138,7 +140,7 @@ class ChatFileInspector:
             return None
         for m in msgs[:200]:
             if isinstance(m, dict):
-                raw_c = m.get("creator") or m.get("sender_name") or m.get("from") or m.get("author") or m.get("sender")
+                raw_c = m.get("creator") or m.get("sender_name") or m.get("from") or m.get("author") or m.get("sourceName") or m.get("sender")
                 if isinstance(raw_c, dict):
                     u = raw_c.get("user") if isinstance(raw_c.get("user"), dict) else raw_c
                     _add_p(u.get("displayName") or u.get("name") or u.get("email"))

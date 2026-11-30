@@ -6,12 +6,12 @@ import datetime
 import html as html_lib
 import os
 import re
-from typing import Dict, List, Optional, Set
+from typing import Dict, Optional
 import unicodedata
 
 
 class TextCleaningUtils:
-    """Primaires autonomes de normalisation et détection de périodes."""
+    """Primitives autonomes de normalisation et détection de périodes."""
 
     MOJIBAKE_MAP: Dict[str, str] = {
         "Ã©": "é", "Ã¨": "è", "Ãª": "ê", "Ã«": "ë", "Ã ": "à",
@@ -19,15 +19,20 @@ class TextCleaningUtils:
         "Ã»": "û", "Ã§": "ç", "Ã‰": "É", "Ã€": "À", "â€™": "'",
     }
     FRENCH_MONTHS: Dict[str, str] = {
-        "janvier": "01", "janv": "01", "fevrier": "02", "fevr": "02",
-        "mars": "03", "avril": "04", "avr": "04", "mai": "05",
-        "juin": "06", "juillet": "07", "juil": "07", "aout": "08",
-        "septembre": "09", "sept": "09", "octobre": "10", "oct": "10",
-        "novembre": "11", "nov": "11", "decembre": "12", "dec": "12",
+        "janvier": "01", "janv": "01", "jan": "01",
+        "fevrier": "02", "fevr": "02", "feb": "02",
+        "mars": "03", "mar": "03", "avril": "04", "avr": "04", "apr": "04",
+        "mai": "05", "may": "05", "juin": "06", "jun": "06",
+        "juillet": "07", "juil": "07", "jul": "07",
+        "aout": "08", "aug": "08", "septembre": "09", "sept": "09", "sep": "09",
+        "octobre": "10", "oct": "10", "novembre": "11", "nov": "11",
+        "decembre": "12", "dec": "12",
     }
     REGEX_EMAIL = re.compile(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b")
     REGEX_PHONE = re.compile(
-        r"(?:\+33|0033)\s*[1-9](?:[\s.\-/,]*\d){8}|0\s*[1-9](?:[\s.\-/,]*\d){8}"
+        r"(?:\+33|0033)\s*[1-9](?:[\s.\-/,]*\d){8}"
+        r"|0\s*[1-9](?:[\s.\-/,]*\d){8}"
+        r"|(?:\+|00)(?!33\b)[1-9]\d{0,2}(?:[\s.\-()/,]*\d){6,12}"
     )
 
     @classmethod
@@ -60,7 +65,10 @@ class TextCleaningUtils:
             return f"{m_fr.group(2)}-{int(m_fr.group(1)):02d}"
         norm: str = cls.normalize_word(sample)
         m_mo = re.search(r"\b(" + "|".join(cls.FRENCH_MONTHS) + r")\s+(20[0-3]\d)\b", norm)
-        return f"{m_mo.group(2)}-{cls.FRENCH_MONTHS[m_mo.group(1)]}" if m_mo else None
+        if m_mo:
+            return f"{m_mo.group(2)}-{cls.FRENCH_MONTHS[m_mo.group(1)]}"
+        m_cmp = re.search(r"(?<!\d)(20[0-3]\d)(0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?!\d)", sample)
+        return f"{m_cmp.group(1)}-{m_cmp.group(2)}" if m_cmp else None
 
     @classmethod
     def html_to_plain_text(cls, raw_html: str) -> str:

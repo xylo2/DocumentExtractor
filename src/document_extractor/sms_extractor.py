@@ -39,6 +39,17 @@ class SmsXmlExtractor:
             return "+" + cleaned[2:]
         return cleaned
 
+    @classmethod
+    def split_addresses(cls, raw_address: str) -> List[str]:
+        """Découpe une liste d'adresses SMS séparées par ~, ; ou préfixe international."""
+        prepared: str = re.sub(r"(?<!^)(?=\+[1-9]\d{7,}|00[1-9]\d{7,})", "~", (raw_address or "").strip())
+        nums: List[str] = []
+        for part in re.split(r"[~;]+", prepared):
+            num: str = cls.normalize_phone(part)
+            if num and num not in nums:
+                nums.append(num)
+        return nums
+
     def inspect_sms_xml(self, xml_path: str) -> Dict[str, Dict[str, Any]]:
         """Compte les messages et résout les noms associés par numéro."""
         self.validate_safe_xml(xml_path)
@@ -47,17 +58,14 @@ class SmsXmlExtractor:
             if elem.tag in ("sms", "mms"):
                 raw_addr: str = str(elem.attrib.get("address") or "").strip()
                 cname: str = str(elem.attrib.get("contact_name") or "").strip()
-                for part in re.split(r"[~;]+", raw_addr):
-                    num: str = self.normalize_phone(part)
-                    if num:
-                        entry = stats.setdefault(
-                            num, {"phone": num, "name": "", "count": 0}
-                        )
-                        entry["count"] = int(entry["count"]) + 1
-                        if not entry["name"] and cname and cname != "(Unknown)":
-                            entry["name"] = cname
+                for num in self.split_addresses(raw_addr):
+                    entry = stats.setdefault(num, {"phone": num, "name": "", "count": 0})
+                    entry["count"] = int(entry["count"]) + 1
+                    if not entry["name"] and cname and cname != "(Unknown)":
+                        entry["name"] = cname
             elem.clear()
         return stats
+
     @staticmethod
     def _format_epoch_ms(raw_ts: str) -> Tuple[int, str, str]:
         """Convertit un timestamp millisecondes en (ts_ms, AAAA-MM, libellé)."""
@@ -65,9 +73,7 @@ class SmsXmlExtractor:
         ts_ms: int = int(cleaned) if cleaned.isdigit() else 0
         if ts_ms <= 0:
             return 0, "Date_Inconnue", "Date inconnue"
-        dt = datetime.datetime.fromtimestamp(
-            ts_ms / 1000.0, tz=datetime.timezone.utc
-        )
+        dt = datetime.datetime.fromtimestamp(ts_ms / 1000.0, tz=datetime.timezone.utc)
         return ts_ms, dt.strftime("%Y-%m"), dt.strftime("%Y-%m-%d %H:%M:%S")
 
     def extract_sms_xml(
@@ -84,10 +90,7 @@ class SmsXmlExtractor:
                 if elem.tag not in ("sms", "mms"):
                     continue
                 matched: List[str] = []
-                for part in re.split(r"[~;]+", elem.attrib.get("address", "")):
-                    num: str = self.normalize_phone(part)
-                    if not num:
-                        continue
+                for num in self.split_addresses(elem.attrib.get("address", "")):
                     discovered_phones.add(num)
                     if allowed_phones is None:
                         matched.append(num)
@@ -96,9 +99,7 @@ class SmsXmlExtractor:
                 if not matched:
                     elem.clear()
                     continue
-                ts_ms, period, dt_lbl = self._format_epoch_ms(
-                    elem.attrib.get("date", "0")
-                )
+                ts_ms, period, dt_lbl = self._format_epoch_ms(elem.attrib.get("date", "0"))
                 box: str = elem.attrib.get("type", elem.attrib.get("msg_box", "1"))
                 who: str = ", ".join(matched)
                 hdr: str = (
@@ -116,13 +117,11 @@ class SmsXmlExtractor:
                     ).strip()
                 )
                 if body:
-                    block: str = f"[{dt_lbl}] {hdr}\n{body}\n{'-' * 40}\n"
-                    by_month[period].append((ts_ms, block))
+                    by_month[period].append((ts_ms, f"[{dt_lbl}] {hdr}\n{body}\n{'-' * 40}\n"))
                 elem.clear()
-            rendered: Dict[str, str] = {}
-            for per, rows in by_month.items():
-                rows.sort(key=lambda item: next(iter(item)))
-                rendered[per] = "".join(blk for _, blk in rows)
-            return rendered, []
+            return {
+                per: "".join(blk for _, blk in sorted(rows, key=lambda item: next(iter(item))))
+                for per, rows in by_month.items()
+            }, []
         except Exception as exc:
             return {}, [f"{os.path.basename(xml_path)} -> Erreur XML ({exc})"]
