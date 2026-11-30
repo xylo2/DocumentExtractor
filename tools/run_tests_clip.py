@@ -56,10 +56,12 @@ def _build_cov(data_file: str) -> Optional[Any]:
         omit=["*/__init__.py", "*/tests/*"],
     )
 def main(argv: Optional[List[str]] = None) -> int:
-    """Exécute les règles de code, les tests et le calcul de couverture."""
+    """Exécute la réparation d'URLs, les règles de code, les tests et la couverture."""
     from tools.check_code_rules import main as check_rules_main
+    from tools.fix_docs_and_svg_urls import main as fix_urls_main
 
     warnings.simplefilter("default")
+    fix_urls_main()
     if check_rules_main() != 0:
         return 1
 
