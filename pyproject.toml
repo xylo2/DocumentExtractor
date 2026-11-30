@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "document-extractor"
+version = "0.1.0"
+description = "Extraction locale multi-formats (PDF/OCR, Office, E-mails, SMS, Messageries)."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "GPL-3.0-or-later" }
+dependencies = [
+    "Pillow>=10.3.0",
+    "pymupdf>=1.24.0",
+    "rapidocr-onnxruntime>=1.3.0",
+    "python-docx>=1.2.0",
+    "odfpy>=1.4.1",
+    "striprtf>=0.0.26",
+    "openpyxl>=3.1.2",
+    "python-pptx>=0.6.23",
+    "extract-msg>=0.48.0",
+    "libpff-python>=20261030",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.coverage.run]
+source = ["document_extractor"]
+omit = ["*/__init__.py", "*/tests/*"]
+
+[tool.coverage.report]
+fail_under = 85.0
+show_missing = true
+skip_empty = true

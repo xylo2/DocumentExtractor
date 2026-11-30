@@ -1,0 +1,134 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Utilisateur_A
+"""Façade publique DocumentExtractor orchestrant tous les formats."""
+
+import json
+import os
+import threading
+from typing import Any, Dict, FrozenSet, Optional, Set
+from document_extractor.chat_extractor import MultiPlatformChatExtractor
+from document_extractor.config import ExtractorConfig
+from document_extractor.email_extractor import EmailArchiveExtractor
+from document_extractor.models import ExtractedDocument, ExtractionBatchResult
+from document_extractor.office_extractor import OfficeAndDocumentExtractor
+from document_extractor.sms_extractor import SmsXmlExtractor
+from document_extractor.teams_extractor import TeamsChatExtractor
+from document_extractor.text_cleaning import TextCleaningUtils
+
+
+class DocumentExtractor:
+    """Façade unifiée d'extraction multi-formats (PDF/OCR, Office, Mails, SMS, Chats)."""
+
+    SUPPORTED_EXTENSIONS: FrozenSet[str] = frozenset({
+        ".pdf", ".docx", ".odt", ".rtf", ".xlsx", ".xls", ".pptx",
+        ".html", ".htm", ".txt", ".md", ".csv", ".log", ".ics",
+        ".xml", ".eml", ".mbox", ".msg", ".pst", ".ost", ".json", ".vtt",
+    })
+
+    def __init__(
+        self,
+        config: Optional[ExtractorConfig] = None,
+        stop_event: Optional[threading.Event] = None,
+    ) -> None:
+        """Initialise les extracteurs spécialisés avec la configuration fournie."""
+        self.config: ExtractorConfig = config or ExtractorConfig()
+        self.stop_event: threading.Event = stop_event or threading.Event()
+        self.office: OfficeAndDocumentExtractor = OfficeAndDocumentExtractor(
+            enable_ocr=self.config.enable_ocr
+        )
+        self.emails: EmailArchiveExtractor = EmailArchiveExtractor(self.office)
+        self.sms: SmsXmlExtractor = SmsXmlExtractor(
+            main_character_token=self.config.main_character_token
+        )
+        self.chats: MultiPlatformChatExtractor = MultiPlatformChatExtractor()
+        self.teams: TeamsChatExtractor = TeamsChatExtractor()
+
+    @classmethod
+    def is_supported_file(cls, file_path: str) -> bool:
+        """Indique si l'extension du fichier est prise en charge."""
+        if not file_path or not os.path.isfile(file_path):
+            return False
+        ext: str = os.path.splitext(file_path)[-1].lower()
+        return ext in cls.SUPPORTED_EXTENSIONS
+
+    def inspect_sms_xml(self, xml_path: str) -> Dict[str, Dict[str, Any]]:
+        """Retourne les statistiques par numéro d'un export SMS XML."""
+        return self.sms.inspect_sms_xml(xml_path)
+    def _collect_identifiers(self, text: str, res: ExtractionBatchResult) -> None:
+        """Extrait les téléphones et e-mails présents dans un texte."""
+        for m_p in TextCleaningUtils.REGEX_PHONE.finditer(text):
+            norm_p: str = self.sms.normalize_phone(m_p.group(0))
+            if norm_p:
+                res.discovered_phones.add(norm_p)
+        for m_e in TextCleaningUtils.REGEX_EMAIL.finditer(text):
+            res.discovered_emails.add(m_e.group(0).strip().lower())
+
+    def extract_file(
+        self,
+        file_path: str,
+        allowed_phones: Optional[Dict[str, str]] = None,
+        allowed_emails: Optional[Set[str]] = None,
+        allowed_chat_names: Optional[Set[str]] = None,
+    ) -> ExtractionBatchResult:
+        """Extrait un fichier source et retourne un ExtractionBatchResult."""
+        if not os.path.isfile(file_path):
+            raise FileNotFoundError(f"Fichier introuvable : '{file_path}'")
+        res = ExtractionBatchResult()
+        fname: str = os.path.basename(file_path)
+        stem, ext_raw = os.path.splitext(fname)
+        ext: str = ext_raw.lower()
+
+        if ext == ".xml":
+            by_m, errs = self.sms.extract_sms_xml(file_path, allowed_phones, res.discovered_phones)
+            res.warnings.extend(errs)
+            for per, body in sorted(by_m.items()):
+                res.documents.append(ExtractedDocument(per, "SMS", f"sms_{stem}.txt", body, file_path))
+            return res
+
+        if ext in {".eml", ".mbox"}:
+            by_m_e, err_e = self.emails.extract_eml_or_mbox(file_path, allowed_emails, res.discovered_emails)
+            if err_e:
+                res.warnings.append(err_e)
+            for per, blocks in sorted(by_m_e.items()):
+                res.documents.append(ExtractedDocument(per, "Emails", f"emails_{stem}.txt", "".join(blocks), file_path))
+            return res
+
+        if ext == ".json":
+            with open(file_path, "r", encoding="utf-8", errors="ignore") as f_j:
+                payload = json.load(f_j)
+            if self.teams.is_teams_json_payload(payload):
+                for per, body in sorted(self.teams.extract_teams_json(file_path, payload, res.discovered_emails).items()):
+                    res.documents.append(ExtractedDocument(per, "Chats", f"chat_{stem}.txt", body, file_path))
+            return res
+
+        raw_txt, err_msg = self._dispatch_document(file_path, fname, ext, allowed_chat_names, res)
+        if err_msg:
+            res.warnings.append(err_msg)
+        if raw_txt:
+            self._collect_identifiers(raw_txt, res)
+            per = TextCleaningUtils.resolve_period(raw_txt, fname, file_path)
+            cat: str = "PDF" if ext == ".pdf" else ("Images" if ext in {".png", ".jpg", ".jpeg"} else "Documents")
+            res.documents.append(ExtractedDocument(per, cat, f"{stem}.txt", raw_txt, file_path))
+        return res
+
+    def _dispatch_document(
+        self, file_path: str, fname: str, ext: str,
+        allowed_chat_names: Optional[Set[str]], res: ExtractionBatchResult,
+    ) -> tuple[Optional[str], Optional[str]]:
+        """Aiguille les formats PDF, images, bureautique et texte/WhatsApp."""
+        if ext == ".pdf":
+            return self.office.extract_pdf(file_path, fname)
+        if ext in {".png", ".jpg", ".jpeg", ".bmp", ".tiff", ".webp"}:
+            return self.office.extract_image(file_path)
+        if ext == ".docx":
+            return self.office.extract_docx(file_path)
+        with open(file_path, "r", encoding="utf-8", errors="ignore") as f_t:
+            head: str = f_t.read(8192)
+        if self.chats.is_whatsapp_text(head):
+            with open(file_path, "r", encoding="utf-8", errors="ignore") as f_all:
+                buckets = self.chats.extract_whatsapp_text(file_path, f_all.read(), allowed_chat_names)
+            stem, _ = os.path.splitext(fname)
+            for per, body in sorted(buckets.items()):
+                res.documents.append(ExtractedDocument(per, "Chats", f"chat_{stem}.txt", body, file_path))
+            return None, None
+        return self.office.extract_text_file(file_path)
