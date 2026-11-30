@@ -1,13 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Utilisateur_A
-"""Extracteur pour PDF (natif + OCR), images, bureautique et texte."""
+"""Extracteur pour PDF (natif + OCR), images, bureautique, HTML et ICS."""
 
 import os
+import re
 from typing import Any, List, Optional, Tuple
+from document_extractor.text_cleaning import TextCleaningUtils
 
 
 class OfficeAndDocumentExtractor:
-    """Extrait le texte des documents bureautiques, PDF, images et textes."""
+    """Extrait le texte des documents bureautiques, PDF, images et agendas."""
 
     def __init__(self, enable_ocr: bool = True) -> None:
         """Initialise l'extracteur avec chargement paresseux de RapidOCR."""
@@ -108,6 +110,115 @@ class OfficeAndDocumentExtractor:
             return hdr + "\n".join(lines) + "\n\n", None
         except Exception as exc:
             return None, f"Erreur extraction DOCX ({exc})"
+
+    def extract_odt(self, file_path: str) -> Tuple[Optional[str], Optional[str]]:
+        """Extrait le texte d'un document OpenDocument .odt."""
+        from odf import teletype
+        from odf.opendocument import load as load_odf
+        from odf.text import P
+
+        fname: str = os.path.basename(file_path)
+        try:
+            doc = load_odf(file_path)
+            lines: List[str] = []
+            for p_node in doc.getElementsByType(P):
+                txt: str = teletype.extractText(p_node).strip()
+                if txt:
+                    lines.append(txt)
+            if not lines:
+                return None, "Document ODT vide"
+            hdr: str = f"{'=' * 40}\nDOCUMENT ODT : {fname}\n{'-' * 40}\n"
+            return hdr + "\n".join(lines) + "\n\n", None
+        except Exception as exc:
+            return None, f"Erreur extraction ODT ({exc})"
+
+    def extract_rtf(self, file_path: str) -> Tuple[Optional[str], Optional[str]]:
+        """Extrait le texte d'un fichier .rtf."""
+        from striprtf.striprtf import rtf_to_text
+
+        fname: str = os.path.basename(file_path)
+        try:
+            with open(file_path, "r", encoding="utf-8", errors="ignore") as f_in:
+                raw: str = f_in.read()
+            txt: str = rtf_to_text(raw).strip()
+            if not txt:
+                return None, "Document RTF vide"
+            hdr: str = f"{'=' * 40}\nDOCUMENT RTF : {fname}\n{'-' * 40}\n"
+            return hdr + txt + "\n\n", None
+        except Exception as exc:
+            return None, f"Erreur extraction RTF ({exc})"
+    def extract_xlsx(self, file_path: str) -> Tuple[Optional[str], Optional[str]]:
+        """Extrait les feuilles non vides d'un classeur Excel .xlsx."""
+        import openpyxl
+
+        fname: str = os.path.basename(file_path)
+        try:
+            wb = openpyxl.load_workbook(file_path, data_only=True)
+            sheets: List[str] = []
+            for name in wb.sheetnames:
+                rows: List[str] = []
+                for row in wb[name].iter_rows(values_only=True):
+                    vals: List[str] = [
+                        str(int(v)) if isinstance(v, float) and v.is_integer() else str(v or "").strip()
+                        for v in row
+                    ]
+                    if any(vals):
+                        rows.append(" | ".join(vals))
+                if rows:
+                    sheets.append(f"--- Feuille : {name} ---\n" + "\n".join(rows))
+            wb.close()
+            if not sheets:
+                return None, "Classeur Excel vide"
+            hdr: str = f"{'=' * 40}\nCLASSEUR EXCEL : {fname}\n{'-' * 40}\n"
+            return hdr + "\n\n".join(sheets) + "\n\n", None
+        except Exception as exc:
+            return None, f"Erreur extraction XLSX ({exc})"
+
+    def extract_pptx(self, file_path: str) -> Tuple[Optional[str], Optional[str]]:
+        """Extrait le texte des diapositives d'une présentation .pptx."""
+        from pptx import Presentation
+
+        fname: str = os.path.basename(file_path)
+        try:
+            prs = Presentation(file_path)
+            slides: List[str] = []
+            for idx, slide in enumerate(prs.slides, start=1):
+                lines: List[str] = []
+                for shape in slide.shapes:
+                    if hasattr(shape, "text") and str(shape.text).strip():
+                        lines.append(str(shape.text).strip())
+                if lines:
+                    slides.append(f"--- Diapositive {idx} ---\n" + "\n".join(lines))
+            if not slides:
+                return None, "Présentation PowerPoint vide"
+            hdr: str = f"{'=' * 40}\nPRÉSENTATION PPTX : {fname}\n{'-' * 40}\n"
+            return hdr + "\n\n".join(slides) + "\n\n", None
+        except Exception as exc:
+            return None, f"Erreur extraction PPTX ({exc})"
+
+    def extract_html_or_ics(self, file_path: str, is_ics: bool = False) -> Tuple[Optional[str], Optional[str]]:
+        """Extrait le texte d'une page HTML ou d'un agenda iCalendar .ics."""
+        fname: str = os.path.basename(file_path)
+        try:
+            with open(file_path, "r", encoding="utf-8", errors="ignore") as f_in:
+                raw: str = f_in.read()
+            if is_ics:
+                events: List[str] = []
+                for blk in re.findall(r"(?is)BEGIN:VEVENT(.*?)END:VEVENT", raw):
+                    lines: List[str] = [ln.strip() for ln in blk.splitlines() if ln.strip()]
+                    if lines:
+                        events.append("\n".join(lines))
+                body: str = "\n---\n".join(events).strip()
+                label: str = "AGENDA ICS"
+            else:
+                body = TextCleaningUtils.html_to_plain_text(raw)
+                label = "PAGE HTML"
+            if not body:
+                return None, f"{label} vide"
+            hdr: str = f"{'=' * 40}\n{label} : {fname}\n{'-' * 40}\n"
+            return hdr + body + "\n\n", None
+        except Exception as exc:
+            return None, f"Erreur extraction {fname} ({exc})"
 
     def extract_text_file(self, file_path: str) -> Tuple[Optional[str], Optional[str]]:
         """Lit un fichier texte brut (.txt, .md, .csv, .log)."""
