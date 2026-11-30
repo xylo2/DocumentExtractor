@@ -7,6 +7,7 @@ import os
 import threading
 from typing import Any, Dict, FrozenSet, Optional, Set, Tuple
 from document_extractor.chat_extractor import MultiPlatformChatExtractor
+from document_extractor.chat_inspector import ChatFileInspector
 from document_extractor.config import ExtractorConfig
 from document_extractor.email_extractor import EmailArchiveExtractor
 from document_extractor.models import ExtractedDocument, ExtractionBatchResult
@@ -53,6 +54,16 @@ class DocumentExtractor:
         ext: str = os.path.splitext(file_path)[-1].lower()
         return ext in cls.SUPPORTED_EXTENSIONS
 
+    @staticmethod
+    def is_contact_catalog(file_path: str) -> bool:
+        """Détecte si un .csv ou .vcf est un carnet de contacts."""
+        return MultiPlatformChatExtractor.is_contact_catalog(file_path)
+
+    @staticmethod
+    def inspect_chat_file(file_path: str) -> Optional[Dict[str, Any]]:
+        """Retourne les métadonnées d'un export de messagerie ou None."""
+        return ChatFileInspector.inspect_chat_file(file_path)
+
     def inspect_sms_xml(self, xml_path: str) -> Dict[str, Dict[str, Any]]:
         """Retourne les statistiques par numéro d'un export SMS XML."""
         return self.sms.inspect_sms_xml(xml_path)
@@ -65,9 +76,22 @@ class DocumentExtractor:
         for m_e in TextCleaningUtils.REGEX_EMAIL.finditer(text):
             res.discovered_emails.add(m_e.group(0).strip().lower())
 
+    def _is_chat_title_allowed(
+        self, file_path: str, allowed_chat_titles: Optional[Set[str]]
+    ) -> bool:
+        """Vérifie si le titre de la conversation est autorisé."""
+        if allowed_chat_titles is None:
+            return True
+        meta = ChatFileInspector.inspect_chat_file(file_path)
+        if not meta:
+            return True
+        norm_t: str = TextCleaningUtils.normalize_word(str(meta.get("title") or ""))
+        return norm_t in allowed_chat_titles
+
     def extract_file(
         self, file_path: str, allowed_phones: Optional[Dict[str, str]] = None,
         allowed_emails: Optional[Set[str]] = None, allowed_chat_names: Optional[Set[str]] = None,
+        allowed_chat_titles: Optional[Set[str]] = None,
     ) -> ExtractionBatchResult:
         """Extrait un fichier source et retourne un ExtractionBatchResult."""
         if not os.path.isfile(file_path):
@@ -97,6 +121,8 @@ class DocumentExtractor:
                 res.documents.append(ExtractedDocument(per, "Emails", f"emails_{stem}.txt", "".join(blocks), file_path))
             return res
         if ext == ".json":
+            if fname.lower() in {"user_info.json", "group_info.json"} or not self._is_chat_title_allowed(file_path, allowed_chat_titles):
+                return res
             with open(file_path, "r", encoding="utf-8", errors="ignore") as f_j:
                 payload = json.load(f_j)
             buckets = (
@@ -108,12 +134,14 @@ class DocumentExtractor:
                 res.documents.append(ExtractedDocument(per, "Chats", f"chat_{stem}.txt", body, file_path))
             return res
         if ext == ".vtt" and self.teams.is_teams_vtt_file(file_path):
+            if not self._is_chat_title_allowed(file_path, allowed_chat_titles):
+                return res
             vtt_txt, vtt_per = self.teams.extract_teams_vtt(file_path)
             if vtt_txt:
                 res.documents.append(ExtractedDocument(vtt_per, "Chats", f"chat_{stem}.txt", vtt_txt, file_path))
             return res
 
-        raw_txt, err_msg = self._dispatch_document(file_path, fname, ext, allowed_chat_names, res)
+        raw_txt, err_msg = self._dispatch_document(file_path, fname, ext, allowed_chat_names, allowed_chat_titles, res)
         if err_msg:
             res.warnings.append(err_msg)
         if raw_txt:
@@ -125,9 +153,20 @@ class DocumentExtractor:
 
     def _dispatch_document(
         self, file_path: str, fname: str, ext: str,
-        allowed_chat_names: Optional[Set[str]], res: ExtractionBatchResult,
+        allowed_chat_names: Optional[Set[str]], allowed_chat_titles: Optional[Set[str]],
+        res: ExtractionBatchResult,
     ) -> Tuple[Optional[str], Optional[str]]:
-        """Aiguille les formats PDF, images, bureautique et texte/WhatsApp."""
+        """Aiguille les formats PDF, images, bureautique et texte/chats."""
+        if ext in {".html", ".htm"}:
+            with open(file_path, "r", encoding="utf-8", errors="ignore") as f_h:
+                raw_h: str = f_h.read()
+            if ChatFileInspector.is_messenger_html(file_path, raw_h):
+                if self._is_chat_title_allowed(file_path, allowed_chat_titles):
+                    buckets = ChatFileInspector.extract_messenger_html(file_path, raw_h)
+                    stem, _ = os.path.splitext(fname)
+                    for per, body in sorted(buckets.items()):
+                        res.documents.append(ExtractedDocument(per, "Chats", f"chat_{stem}.txt", body, file_path))
+                return None, None
         dispatch_map = {
             ".pdf": lambda: self.office.extract_pdf(file_path, fname),
             ".docx": lambda: self.office.extract_docx(file_path),
@@ -149,10 +188,11 @@ class DocumentExtractor:
         with open(file_path, "r", encoding="utf-8", errors="ignore") as f_t:
             head: str = f_t.read(8192)
         if self.chats.is_whatsapp_text(head):
-            with open(file_path, "r", encoding="utf-8", errors="ignore") as f_all:
-                buckets = self.chats.extract_whatsapp_text(file_path, f_all.read(), allowed_chat_names)
-            stem, _ = os.path.splitext(fname)
-            for per, body in sorted(buckets.items()):
-                res.documents.append(ExtractedDocument(per, "Chats", f"chat_{stem}.txt", body, file_path))
+            if self._is_chat_title_allowed(file_path, allowed_chat_titles):
+                with open(file_path, "r", encoding="utf-8", errors="ignore") as f_all:
+                    buckets = self.chats.extract_whatsapp_text(file_path, f_all.read(), allowed_chat_names)
+                stem, _ = os.path.splitext(fname)
+                for per, body in sorted(buckets.items()):
+                    res.documents.append(ExtractedDocument(per, "Chats", f"chat_{stem}.txt", body, file_path))
             return None, None
         return self.office.extract_text_file(file_path)
