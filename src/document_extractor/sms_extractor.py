@@ -65,7 +65,6 @@ class SmsXmlExtractor:
                         entry["name"] = cname
             elem.clear()
         return stats
-
     @staticmethod
     def _format_epoch_ms(raw_ts: str) -> Tuple[int, str, str]:
         """Convertit un timestamp millisecondes en (ts_ms, AAAA-MM, libellé)."""
@@ -75,6 +74,40 @@ class SmsXmlExtractor:
             return 0, "Date_Inconnue", "Date inconnue"
         dt = datetime.datetime.fromtimestamp(ts_ms / 1000.0, tz=datetime.timezone.utc)
         return ts_ms, dt.strftime("%Y-%m"), dt.strftime("%Y-%m-%d %H:%M:%S")
+
+    def _parse_sms_element(
+        self, elem: ET.Element, allowed_phones: Optional[Dict[str, str]], discovered_phones: Set[str]
+    ) -> Optional[Tuple[str, int, str]]:
+        """Convertit un noeud XML sms/mms en (période, ts_ms, bloc) si autorisé."""
+        matched: List[str] = []
+        for num in self.split_addresses(elem.attrib.get("address", "")):
+            discovered_phones.add(num)
+            if allowed_phones is None:
+                matched.append(num)
+            elif num in allowed_phones and allowed_phones[num] not in matched:
+                matched.append(allowed_phones[num])
+        if not matched:
+            return None
+        ts_ms, period, dt_lbl = self._format_epoch_ms(elem.attrib.get("date", "0"))
+        box: str = elem.attrib.get("type", elem.attrib.get("msg_box", "1"))
+        who: str = ", ".join(matched)
+        hdr: str = (
+            f"[ENVOYÉ par {self.main_character_token} à {who}]"
+            if box == "2"
+            else f"[REÇU par {self.main_character_token} de {who}]"
+        )
+        body: str = (
+            elem.attrib.get("body", "").strip()
+            if elem.tag == "sms"
+            else "\n".join(
+                p.attrib.get("text", "").strip()
+                for p in elem.iter("part")
+                if p.attrib.get("ct") == "text/plain"
+            ).strip()
+        )
+        if not body:
+            return None
+        return period, ts_ms, f"[{dt_lbl}] {hdr}\n{body}\n{'-' * 40}\n"
 
     def extract_sms_xml(
         self,
@@ -87,38 +120,11 @@ class SmsXmlExtractor:
         try:
             self.validate_safe_xml(xml_path)
             for _, elem in ET.iterparse(xml_path, events=("end",)):
-                if elem.tag not in ("sms", "mms"):
-                    continue
-                matched: List[str] = []
-                for num in self.split_addresses(elem.attrib.get("address", "")):
-                    discovered_phones.add(num)
-                    if allowed_phones is None:
-                        matched.append(num)
-                    elif num in allowed_phones and allowed_phones[num] not in matched:
-                        matched.append(allowed_phones[num])
-                if not matched:
+                if elem.tag in ("sms", "mms"):
+                    parsed = self._parse_sms_element(elem, allowed_phones, discovered_phones)
+                    if parsed:
+                        by_month[parsed[0]].append((parsed[1], parsed[2]))
                     elem.clear()
-                    continue
-                ts_ms, period, dt_lbl = self._format_epoch_ms(elem.attrib.get("date", "0"))
-                box: str = elem.attrib.get("type", elem.attrib.get("msg_box", "1"))
-                who: str = ", ".join(matched)
-                hdr: str = (
-                    f"[ENVOYÉ par {self.main_character_token} à {who}]"
-                    if box == "2"
-                    else f"[REÇU par {self.main_character_token} de {who}]"
-                )
-                body: str = (
-                    elem.attrib.get("body", "").strip()
-                    if elem.tag == "sms"
-                    else "\n".join(
-                        p.attrib.get("text", "").strip()
-                        for p in elem.iter("part")
-                        if p.attrib.get("ct") == "text/plain"
-                    ).strip()
-                )
-                if body:
-                    by_month[period].append((ts_ms, f"[{dt_lbl}] {hdr}\n{body}\n{'-' * 40}\n"))
-                elem.clear()
             return {
                 per: "".join(blk for _, blk in sorted(rows, key=lambda item: next(iter(item))))
                 for per, rows in by_month.items()

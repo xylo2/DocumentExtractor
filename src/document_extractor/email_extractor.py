@@ -69,52 +69,61 @@ class EmailArchiveExtractor:
                         out.append(txt)
         return out
 
+    def _format_mime_message(
+        self, msg: Message, fname: str, allowed_emails: Optional[Set[str]], discovered_emails: Set[str]
+    ) -> Optional[Tuple[str, str]]:
+        """Formate un message MIME en (période, bloc) s'il passe le filtre."""
+        msg_mails: Set[str] = set()
+        hdrs: List[str] = []
+        for h_key in ("From", "To", "Cc"):
+            raw_h: str = self.decode_mime_header(msg.get(h_key))
+            if raw_h:
+                hdrs.append(f"{h_key.upper()} : {raw_h}")
+                for _, addr in getaddresses([raw_h]):
+                    low_m: str = addr.strip().lower()
+                    if "@" in low_m:
+                        msg_mails.add(low_m)
+                        discovered_emails.add(low_m)
+        if allowed_emails and msg_mails and not (msg_mails & allowed_emails):
+            return None
+        subj: str = self.decode_mime_header(msg.get("Subject")) or "(Sans objet)"
+        raw_dt: str = self.decode_mime_header(msg.get("Date"))
+        period, dt_lbl = "Date_Inconnue", (raw_dt or "Date inconnue")
+        if raw_dt:
+            try:
+                dt = parsedate_to_datetime(raw_dt)
+                period, dt_lbl = dt.strftime("%Y-%m"), dt.strftime("%Y-%m-%d %H:%M:%S")
+            except Exception:
+                period = TextCleaningUtils.detect_period(raw_dt) or "Date_Inconnue"
+        body: str = self._extract_body(msg)
+        pdfs: List[str] = self._extract_pdf_attachments(msg, fname)
+        if not body and not pdfs:
+            return None
+        att_s: str = ("\n" + "\n".join(pdfs)) if pdfs else ""
+        hdr_s: str = ("\n".join(hdrs) + "\n") if hdrs else ""
+        return period, f"{'=' * 40}\nEMAIL : {fname}\nDATE : {dt_lbl}\nOBJET : {subj}\n{hdr_s}{'-' * 40}\n{body}{att_s}\n\n"
+
     def extract_eml_or_mbox(
         self, file_path: str, allowed_emails: Optional[Set[str]], discovered_emails: Set[str]
     ) -> Tuple[Dict[str, List[str]], Optional[str]]:
         """Extrait les messages d'un fichier .eml ou .mbox classés par mois AAAA-MM."""
         fname: str = os.path.basename(file_path)
         ext: str = os.path.splitext(fname)[-1].lower()
+        if ext not in {".eml", ".mbox"}:
+            return {}, f"Format non pris en charge : {ext}"
         by_month: DefaultDict[str, List[str]] = defaultdict(list)
         mbox_h: Optional[mailbox.mbox] = None
         try:
             if ext == ".eml":
                 with open(file_path, "rb") as f_in:
                     msgs: Any = (email.message_from_binary_file(f_in),)
-            elif ext == ".mbox":
+            else:
                 mbox_h = mailbox.mbox(file_path)
                 msgs = mbox_h
-            else:
-                return {}, f"Format non pris en charge : {ext}"
             for msg in msgs:
-                msg_mails: Set[str] = set()
-                hdrs: List[str] = []
-                for h_key in ("From", "To", "Cc"):
-                    raw_h: str = self.decode_mime_header(msg.get(h_key))
-                    if raw_h:
-                        hdrs.append(f"{h_key.upper()} : {raw_h}")
-                        for _, addr in getaddresses([raw_h]):
-                            low_m: str = addr.strip().lower()
-                            if "@" in low_m:
-                                msg_mails.add(low_m)
-                                discovered_emails.add(low_m)
-                if allowed_emails and msg_mails and not (msg_mails & allowed_emails):
-                    continue
-                subj: str = self.decode_mime_header(msg.get("Subject")) or "(Sans objet)"
-                raw_dt: str = self.decode_mime_header(msg.get("Date"))
-                period, dt_lbl = "Date_Inconnue", (raw_dt or "Date inconnue")
-                if raw_dt:
-                    try:
-                        dt = parsedate_to_datetime(raw_dt)
-                        period, dt_lbl = dt.strftime("%Y-%m"), dt.strftime("%Y-%m-%d %H:%M:%S")
-                    except Exception:
-                        period = TextCleaningUtils.detect_period(raw_dt) or "Date_Inconnue"
-                body: str = self._extract_body(msg)
-                pdfs: List[str] = self._extract_pdf_attachments(msg, fname)
-                if body or pdfs:
-                    att_s: str = ("\n" + "\n".join(pdfs)) if pdfs else ""
-                    hdr_s: str = ("\n".join(hdrs) + "\n") if hdrs else ""
-                    by_month[period].append(f"{'=' * 40}\nEMAIL : {fname}\nDATE : {dt_lbl}\nOBJET : {subj}\n{hdr_s}{'-' * 40}\n{body}{att_s}\n\n")
+                item = self._format_mime_message(msg, fname, allowed_emails, discovered_emails)
+                if item:
+                    by_month[item[0]].append(item[1])
             return dict(by_month), None
         except Exception as exc:
             return {}, f"Erreur extraction courriel ({exc})"

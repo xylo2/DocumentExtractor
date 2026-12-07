@@ -2,7 +2,6 @@
 # Copyright (C) 2026 Utilisateur_A
 """Extracteur pour les discussions et réunions Microsoft Teams (.json / .vtt)."""
 
-import json
 import os
 import re
 from typing import Any, Dict, List, Set, Tuple
@@ -65,7 +64,6 @@ class TeamsChatExtractor:
             return "", period
         hdr: str = f"{'=' * 40}\nTRANSCRIPTION RÉUNION TEAMS : {base_name}\n{'-' * 40}\n"
         return hdr + "\n".join(lines) + "\n", period
-
     @staticmethod
     def _extract_sender(msg: Dict[str, Any]) -> Tuple[str, str]:
         """Extrait (Nom, E-mail) d'un message Teams."""
@@ -84,28 +82,32 @@ class TeamsChatExtractor:
                 mail_d = m_e.group(0)
         return disp_d or mail_d or "Utilisateur Teams", mail_d
 
+    @staticmethod
+    def _collect_conversations(payload: Any, base_title: str) -> Tuple[str, List[List[Any]]]:
+        """Normalise les listes de messages et le titre d'un JSON Teams."""
+        conv_title: str = base_title
+        convs: List[List[Any]] = []
+        if isinstance(payload, dict) and isinstance(payload.get("conversations"), list):
+            for conv in payload["conversations"]:
+                if isinstance(conv, dict):
+                    conv_title = str(conv.get("displayName") or conv.get("id") or base_title)
+                    msgs = conv.get("MessageList") or conv.get("messages") or []
+                    if isinstance(msgs, list):
+                        convs.append(msgs)
+        elif isinstance(payload, dict) and isinstance(payload.get("messages"), list):
+            convs.append(payload["messages"])
+        elif isinstance(payload, list):
+            convs.append(payload)
+        return conv_title, convs
+
     def extract_teams_json(
         self, file_path: str, payload: Any, discovered_emails: Set[str]
     ) -> Dict[str, str]:
         """Extrait les discussions d'un export JSON Teams par mois AAAA-MM."""
         buckets: Dict[str, List[str]] = {}
         base_title, _ = os.path.splitext(os.path.basename(file_path))
-        conv_title: str = base_title
-        convs: List[Tuple[str, List[Any]]] = []
-        if isinstance(payload, dict) and isinstance(payload.get("conversations"), list):
-            for conv in payload["conversations"]:
-                if isinstance(conv, dict):
-                    t = str(conv.get("displayName") or conv.get("id") or base_title)
-                    conv_title = t
-                    msgs = conv.get("MessageList") or conv.get("messages") or []
-                    if isinstance(msgs, list):
-                        convs.append((t, msgs))
-        elif isinstance(payload, dict) and isinstance(payload.get("messages"), list):
-            convs.append((base_title, payload["messages"]))
-        elif isinstance(payload, list):
-            convs.append((base_title, payload))
-
-        for _, msgs in convs:
+        conv_title, convs = self._collect_conversations(payload, base_title)
+        for msgs in convs:
             for msg in msgs:
                 if not isinstance(msg, dict):
                     continue
@@ -125,7 +127,6 @@ class TeamsChatExtractor:
                 lbl: str = f"{sender} ({mail})" if mail and mail.lower() not in sender.lower() else sender
                 extra: str = f"\n[Pièce(s) jointe(s) : {files_str}]" if files_str else ""
                 buckets.setdefault(period, []).append(f"[{raw_ts}] DE : {lbl}\n{body}{extra}\n{'-' * 40}")
-
         return {
             per: f"{'=' * 40}\nMICROSOFT TEAMS : {conv_title}\n{'-' * 40}\n" + "\n".join(rows) + "\n"
             for per, rows in sorted(buckets.items())

@@ -38,6 +38,7 @@ Dataclass regroupant les options d'extraction :
   - `discovered_phones: Set[str]` : numéros canoniques détectés.
   - `discovered_emails: Set[str]` : adresses e-mail détectées.
   - `warnings: List[str]` : anomalies non bloquantes rencontrées.
+
 ## 4. Façade principale (`document_extractor.engine.DocumentExtractor`)
 - `DocumentExtractor(config: Optional[ExtractorConfig] = None, stop_event: Optional[threading.Event] = None)` :
   instancie les extracteurs spécialisés en chargement paresseux.
@@ -55,3 +56,12 @@ Dataclass regroupant les options d'extraction :
 - `is_contact_catalog(file_path: str) -> bool` : détecte si un `.csv`
   ou `.vcf` est un carnet de contacts (afin de ne pas l'extraire comme
   un document texte brut).
+
+## 5. Inspection et purge de métadonnées (`document_extractor.MetadataCleaner`)
+- `MetadataCleaner.inspect_file(file_path: str) -> Dict[str, Any]` :
+  détecte les métadonnées cachées (EXIF/GPS sur images, propriétés/révisions
+  sur `.docx`, métadonnées internes sur `.pdf`) et retourne `{"path": str, "findings": List[str]}`.
+- `MetadataCleaner.clean_file(src_path: str, dest_path: str) -> bool` :
+  copie `src_path` vers `dest_path` en purgeant les métadonnées cachées (`True` si nettoyé).
+- `MetadataCleaner.scan_directory(sources_dir: str, extra_files: Optional[Iterable[str]] = None) -> List[Dict[str, Any]]`
+  et `clean_directory_copies(sources_dir: str, out_dir: str, extra_files: Optional[Iterable[str]] = None) -> Tuple[int, int, str]`.
