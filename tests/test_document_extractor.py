@@ -5,6 +5,7 @@
 from email.message import EmailMessage
 import os
 import tempfile
+from types import SimpleNamespace
 import unittest
 import docx
 import pymupdf
@@ -18,7 +19,7 @@ class TestDocumentExtractor(unittest.TestCase):
         """Valide l'extraction DOCX (paragraphes + tableaux), PDF (natif + OCR) et images."""
         with tempfile.TemporaryDirectory(prefix="test_doc_ext_") as tmp_dir:
             ext = DocumentExtractor(ExtractorConfig(enable_ocr=True, enable_audio=False))
-            ext.office._ocr_engine = lambda _b: (["Texte OCR détecté"], None)
+            ext.office._ocr_engine = lambda _b: SimpleNamespace(txts=["Texte OCR détecté"])
             self.assertFalse(DocumentExtractor.is_supported_file(os.path.join(tmp_dir, "absent.txt")))
 
             docx_p: str = os.path.join(tmp_dir, "2024-06_compte_rendu.docx")
@@ -50,25 +51,36 @@ class TestDocumentExtractor(unittest.TestCase):
     def test_extract_sms_xxe_eml_pdf_attachment_whatsapp_and_teams(self) -> None:
         """Valide SMS XML, inspection SMS, XXE, EML+PDF, WhatsApp et Teams."""
         with tempfile.TemporaryDirectory(prefix="test_doc_comm_") as tmp_dir:
-            ext = DocumentExtractor(ExtractorConfig(enable_ocr=False, enable_audio=False))
-
+            ext = DocumentExtractor(
+                ExtractorConfig(enable_ocr=False, enable_audio=False)
+            )
             sms_p: str = os.path.join(tmp_dir, "sms.xml")
+            sms_xml: str = (
+                '<smses><sms address="+33600000001" contact_name="Contact_1" '
+                'date="1718442000000" type="1" body="Test SMS" />'
+                '<mms address="0033600000001" date="1718442300000" msg_box="2">'
+                '<part ct="text/plain" text="MMS envoyé" /></mms>'
+                '<sms address="38600" date="1718442000000" type="1" '
+                'body="Pub" /></smses>'
+            )
             with open(sms_p, "w", encoding="utf-8") as f_s:
-                f_s.write(
-                    '<smses><sms address="+33600000001" contact_name="Contact_1" date="1718442000000" type="1" body="Test SMS" />'
-                    '<mms address="0033600000001" date="1718442300000" msg_box="2"><part ct="text/plain" text="MMS envoyé" /></mms>'
-                    '<sms address="38600" date="1718442000000" type="1" body="Pub" /></smses>'
-                )
+                f_s.write(sms_xml)
             stats = ext.inspect_sms_xml(sms_p)
             self.assertEqual(stats["0600000001"]["count"], 2)
-            res_sms = ext.extract_file(sms_p, allowed_phones={"0600000001": "Contact_1"})
+            res_sms = ext.extract_file(
+                sms_p, allowed_phones={"0600000001": "Contact_1"}
+            )
             sms_body: str = next(iter(res_sms.documents)).content
             self.assertIn("Test SMS", sms_body)
             self.assertIn("MMS envoyé", sms_body)
 
             xxe_p: str = os.path.join(tmp_dir, "xxe.xml")
+            xxe_xml: str = (
+                '<?xml version="1.0"?>'
+                '<!DOCTYPE sms [<!ENTITY xxe "x">]><smses/>'
+            )
             with open(xxe_p, "w", encoding="utf-8") as f_x:
-                f_x.write('<?xml version="1.0"?><!DOCTYPE sms [<!ENTITY xxe "x">]><smses/>')
+                f_x.write(xxe_xml)
             res_xxe = ext.extract_file(xxe_p)
             self.assertTrue(res_xxe.warnings)
 
@@ -85,11 +97,16 @@ class TestDocumentExtractor(unittest.TestCase):
             msg["Subject"] = "Objet test"
             msg["Date"] = "Mon, 10 Jun 2024 09:00:00 +0200"
             msg.set_content("Corps HTML/texte.")
-            msg.add_attachment(pdf_bytes, maintype="application", subtype="pdf", filename="pj.pdf")
+            msg.add_attachment(
+                pdf_bytes, maintype="application", subtype="pdf", filename="pj.pdf"
+            )
             with open(eml_p, "wb") as f_e:
                 f_e.write(msg.as_bytes())
-            res_eml = ext.extract_file(eml_p, allowed_emails={"test1@exemple.invalid"})
-            self.assertIn("Ordonnance PDF jointe", next(iter(res_eml.documents)).content)
+            res_eml = ext.extract_file(
+                eml_p, allowed_emails={"test1@exemple.invalid"}
+            )
+            eml_body: str = next(iter(res_eml.documents)).content
+            self.assertIn("Ordonnance PDF jointe", eml_body)
 
             wa_p: str = os.path.join(tmp_dir, "whatsapp.txt")
             with open(wa_p, "w", encoding="utf-8") as f_w:

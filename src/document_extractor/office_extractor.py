@@ -22,7 +22,7 @@ class OfficeAndDocumentExtractor:
         if not self.enable_ocr:
             return None
         if self._ocr_engine is None:
-            from rapidocr_onnxruntime import RapidOCR
+            from rapidocr import RapidOCR
 
             self._ocr_engine = RapidOCR()
         return self._ocr_engine
@@ -32,17 +32,22 @@ class OfficeAndDocumentExtractor:
         engine = self.ocr_engine
         if not engine:
             return ""
-        result, _ = engine(image_bytes)
-        if not result:
+        raw_out = engine(image_bytes)
+        if not raw_out:
+            return ""
+        txts = getattr(raw_out, "txts", None)
+        if txts is not None:
+            return "\n".join(str(t) for t in txts if t)
+        items = raw_out[0] if isinstance(raw_out, tuple) else raw_out
+        if not items:
             return ""
         lines: List[str] = []
-        for item in result:
+        for item in items:
             if isinstance(item, str):
                 lines.append(item)
             elif isinstance(item, (list, tuple)) and len(item) > 1:
                 lines.append(str(next(iter(item[1:]))))
         return "\n".join(lines)
-
     def extract_pdf(
         self, pdf_source: Any, display_name: str, is_stream: bool = False
     ) -> Tuple[Optional[str], Optional[str]]:
@@ -76,6 +81,7 @@ class OfficeAndDocumentExtractor:
         finally:
             if doc is not None:
                 doc.close()
+
     def extract_image(self, file_path: str) -> Tuple[Optional[str], Optional[str]]:
         """Extrait le texte d'une image via RapidOCR."""
         if not self.enable_ocr:
@@ -90,7 +96,6 @@ class OfficeAndDocumentExtractor:
             return hdr + ocr_t + "\n\n", None
         except Exception as exc:
             return None, f"Erreur OCR image ({exc})"
-
     def extract_docx(self, file_path: str) -> Tuple[Optional[str], Optional[str]]:
         """Extrait paragraphes et tableaux d'un fichier Word .docx."""
         from docx import Document as DocxDocument
