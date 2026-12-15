@@ -19,3 +19,5 @@ dist/
 .vscode/
 .DS_Store
 Thumbs.db
+ci_report.txt
+ci_coverage.txt
