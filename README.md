@@ -1,5 +1,7 @@
 # DocumentExtractor
 
+[![CI](https://github.com/xylo2/DocumentExtractor/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/xylo2/DocumentExtractor/actions/workflows/ci.yml)
+
 Librairie Python **100 % locale et hors-ligne** (GNU GPL v3) dédiée à
 l'extraction de texte et de métadonnées depuis des pièces hétérogènes
 (PDF natifs ou scannés OCR, Word, Excel, PowerPoint, OpenDocument, RTF,
