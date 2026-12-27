@@ -7,6 +7,7 @@ import email.utils
 import os
 import re
 from typing import Any, DefaultDict, Dict, List, Optional, Set, Tuple
+from document_extractor.email_inspector import EmailArchiveInspector
 from document_extractor.office_extractor import OfficeAndDocumentExtractor
 from document_extractor.text_cleaning import TextCleaningUtils
 
@@ -15,7 +16,9 @@ class OutlookArchiveExtractor:
     """Extrait les courriels individuels .msg et archives .pst/.ost par mois."""
 
     def __init__(self, office_extractor: OfficeAndDocumentExtractor) -> None:
-        """Initialise l'extracteur Outlook avec le moteur PDF pour les pièces jointes."""
+        """
+        Initialise l'extracteur Outlook avec le moteur PDF pour les pièces jointes.
+        """
         self.office_extractor: OfficeAndDocumentExtractor = office_extractor
 
     @staticmethod
@@ -37,6 +40,29 @@ class OutlookArchiveExtractor:
                 else:
                     discovered.add(low)
 
+    @staticmethod
+    def _is_subject_allowed(subj: str, allowed_subjects: Optional[Set[str]]) -> bool:
+        """Vérifie si l'objet normalisé appartient à la liste blanche."""
+        if allowed_subjects is None:
+            return True
+        norm_s: str = TextCleaningUtils.normalize_word(
+            EmailArchiveInspector.normalize_subject(subj)
+        )
+        return norm_s in allowed_subjects
+
+    @staticmethod
+    def _decode_html_or_text(plain_val: Any, html_val: Any) -> str:
+        """Retourne le texte brut ou convertit le corps HTML en repli."""
+        body: str = str(plain_val or "").strip()
+        if not body and html_val:
+            raw_h: str = (
+                html_val.decode("utf-8", "ignore")
+                if isinstance(html_val, bytes)
+                else str(html_val)
+            )
+            body = TextCleaningUtils.html_to_plain_text(raw_h)
+        return body
+
     def _extract_pdf_bytes(self, pdf_data: bytes, label: str) -> Optional[str]:
         """Extrait le texte d'une pièce jointe PDF en mémoire."""
         safe: str = re.sub(r'[\r\n<>:"/\\|?*]', "_", label).strip()
@@ -44,10 +70,19 @@ class OutlookArchiveExtractor:
             pdf_data, safe or "piece_jointe_outlook.pdf", is_stream=True
         )
         return txt if (txt and not err) else None
+
     def _parse_msg_object(
-        self, msg_obj: Any, fname: str, allowed_emails: Optional[Set[str]], discovered_emails: Set[str]
+        self,
+        msg_obj: Any,
+        fname: str,
+        allowed_emails: Optional[Set[str]],
+        discovered_emails: Set[str],
+        allowed_subjects: Optional[Set[str]] = None,
     ) -> Optional[Tuple[str, str]]:
         """Formate un objet extract_msg.Message en (période, bloc texte)."""
+        subj: str = str(getattr(msg_obj, "subject", "") or "(Sans objet)").strip()
+        if not self._is_subject_allowed(subj, allowed_subjects):
+            return None
         msg_mails: Set[str] = set()
         hdrs: List[str] = []
         for label, attr in (("FROM", "sender"), ("TO", "to"), ("CC", "cc")):
@@ -57,16 +92,18 @@ class OutlookArchiveExtractor:
                 self._collect_emails([val], msg_mails, discovered_emails)
         if allowed_emails and msg_mails and not (msg_mails & allowed_emails):
             return None
-        subj: str = str(getattr(msg_obj, "subject", "") or "(Sans objet)").strip()
         raw_dt: str = str(getattr(msg_obj, "date", "") or "").strip()
         period: str = TextCleaningUtils.detect_period(raw_dt) or "Date_Inconnue"
-        body: str = str(getattr(msg_obj, "body", "") or "").strip()
-        if not body and getattr(msg_obj, "htmlBody", None):
-            hb = msg_obj.htmlBody
-            body = TextCleaningUtils.html_to_plain_text(hb.decode("utf-8", "ignore") if isinstance(hb, bytes) else str(hb))
+        body: str = self._decode_html_or_text(
+            getattr(msg_obj, "body", ""), getattr(msg_obj, "htmlBody", None)
+        )
         pdfs: List[str] = []
         for att in getattr(msg_obj, "attachments", None) or []:
-            att_n: str = str(getattr(att, "longFilename", "") or getattr(att, "shortFilename", "") or "")
+            att_n: str = str(
+                getattr(att, "longFilename", "")
+                or getattr(att, "shortFilename", "")
+                or ""
+            )
             data = getattr(att, "data", None)
             if att_n.lower().endswith(".pdf") and isinstance(data, bytes) and data:
                 pt = self._extract_pdf_bytes(data, att_n)
@@ -76,12 +113,23 @@ class OutlookArchiveExtractor:
             return None
         hdr_s: str = ("\n".join(hdrs) + "\n") if hdrs else ""
         att_s: str = ("\n" + "\n".join(pdfs)) if pdfs else ""
-        return period, f"{'=' * 40}\nEMAIL OUTLOOK : {fname}\nDATE : {raw_dt or 'Date inconnue'}\nOBJET : {subj}\n{hdr_s}{'-' * 40}\n{body}{att_s}\n\n"
+        return (
+            period,
+            f"{'=' * 40}\nEMAIL OUTLOOK : {fname}\nDATE :"
+            f" {raw_dt or 'Date inconnue'}\nOBJET :"
+            f" {subj}\n{hdr_s}{'-' * 40}\n{body}{att_s}\n\n",
+        )
 
     def extract_msg(
-        self, file_path: str, allowed_emails: Optional[Set[str]], discovered_emails: Set[str]
+        self,
+        file_path: str,
+        allowed_emails: Optional[Set[str]],
+        discovered_emails: Set[str],
+        allowed_subjects: Optional[Set[str]] = None,
     ) -> Tuple[Dict[str, List[str]], Optional[str]]:
-        """Extrait un fichier Outlook .msg et ses pièces jointes PDF par mois AAAA-MM."""
+        """
+        Extrait un fichier Outlook .msg et ses pièces jointes PDF par mois AAAA-MM.
+        """
         try:
             import extract_msg
         except ImportError:
@@ -90,7 +138,9 @@ class OutlookArchiveExtractor:
         msg_obj: Optional[Any] = None
         try:
             msg_obj = extract_msg.Message(file_path)
-            parsed = self._parse_msg_object(msg_obj, fname, allowed_emails, discovered_emails)
+            parsed = self._parse_msg_object(
+                msg_obj, fname, allowed_emails, discovered_emails, allowed_subjects
+            )
             return ({parsed[0]: [parsed[1]]} if parsed else {}), None
         except Exception as exc:
             return {}, f"Erreur extraction MSG ({exc})"
@@ -99,23 +149,39 @@ class OutlookArchiveExtractor:
                 msg_obj.close()
 
     def _parse_pst_message(
-        self, msg: Any, fname: str, allowed_emails: Optional[Set[str]], discovered_emails: Set[str]
+        self,
+        msg: Any,
+        fname: str,
+        allowed_emails: Optional[Set[str]],
+        discovered_emails: Set[str],
+        allowed_subjects: Optional[Set[str]] = None,
     ) -> Optional[Tuple[str, str]]:
         """Formate un message pypff PST/OST en (période, bloc texte)."""
+        subj: str = str(getattr(msg, "subject", "") or "(Sans objet)").strip()
+        if not self._is_subject_allowed(subj, allowed_subjects):
+            return None
         hdrs_raw: str = str(getattr(msg, "transport_headers", "") or "")
         sender_s: str = str(getattr(msg, "sender_name", "") or "").strip()
-        subj: str = str(getattr(msg, "subject", "") or "(Sans objet)").strip()
         msg_mails: Set[str] = set()
         self._collect_emails([sender_s, hdrs_raw], msg_mails, discovered_emails)
         if allowed_emails and msg_mails and not (msg_mails & allowed_emails):
             return None
-        dt_obj = getattr(msg, "delivery_time", None) or getattr(msg, "creation_time", None)
-        period: str = dt_obj.strftime("%Y-%m") if hasattr(dt_obj, "strftime") else (TextCleaningUtils.detect_period(str(dt_obj or "")) or "Date_Inconnue")
-        dt_lbl: str = dt_obj.strftime("%Y-%m-%d %H:%M:%S") if hasattr(dt_obj, "strftime") else str(dt_obj or "Date inconnue")
-        body: str = str(getattr(msg, "plain_text_body", "") or "").strip()
-        if not body and getattr(msg, "html_body", None):
-            hb = msg.html_body
-            body = TextCleaningUtils.html_to_plain_text(hb.decode("utf-8", "ignore") if isinstance(hb, bytes) else str(hb))
+        dt_obj = getattr(msg, "delivery_time", None) or getattr(
+            msg, "creation_time", None
+        )
+        period: str = (
+            dt_obj.strftime("%Y-%m")
+            if hasattr(dt_obj, "strftime")
+            else (TextCleaningUtils.detect_period(str(dt_obj or "")) or "Date_Inconnue")
+        )
+        dt_lbl: str = (
+            dt_obj.strftime("%Y-%m-%d %H:%M:%S")
+            if hasattr(dt_obj, "strftime")
+            else str(dt_obj or "Date inconnue")
+        )
+        body: str = self._decode_html_or_text(
+            getattr(msg, "plain_text_body", ""), getattr(msg, "html_body", None)
+        )
         pdfs: List[str] = []
         for j in range(int(getattr(msg, "number_of_attachments", 0) or 0)):
             att = msg.get_attachment(j)
@@ -129,22 +195,50 @@ class OutlookArchiveExtractor:
             return None
         from_ln: str = f"DE : {sender_s}\n" if sender_s else ""
         att_s: str = ("\n" + "\n".join(pdfs)) if pdfs else ""
-        return period, f"{'=' * 40}\nARCHIVE OUTLOOK : {fname}\nDATE : {dt_lbl}\nOBJET : {subj}\n{from_ln}{'-' * 40}\n{body}{att_s}\n\n"
+        return (
+            period,
+            f"{'=' * 40}\nARCHIVE OUTLOOK : {fname}\nDATE : {dt_lbl}\nOBJET :"
+            f" {subj}\n{from_ln}{'-' * 40}\n{body}{att_s}\n\n",
+        )
 
     def _walk_pst_folder(
-        self, folder: Any, fname: str, allowed_emails: Optional[Set[str]],
-        discovered_emails: Set[str], by_month: DefaultDict[str, List[str]],
+        self,
+        folder: Any,
+        fname: str,
+        allowed_emails: Optional[Set[str]],
+        discovered_emails: Set[str],
+        by_month: DefaultDict[str, List[str]],
+        allowed_subjects: Optional[Set[str]] = None,
     ) -> None:
-        """Parcourt récursivement messages, pièces jointes PDF et sous-dossiers PST/OST."""
+        """
+        Parcourt récursivement messages, pièces jointes PDF et sous-dossiers PST/OST.
+        """
         for idx in range(int(getattr(folder, "number_of_sub_messages", 0) or 0)):
-            item = self._parse_pst_message(folder.get_sub_message(idx), fname, allowed_emails, discovered_emails)
+            item = self._parse_pst_message(
+                folder.get_sub_message(idx),
+                fname,
+                allowed_emails,
+                discovered_emails,
+                allowed_subjects,
+            )
             if item:
                 by_month[item[0]].append(item[1])
         for s_idx in range(int(getattr(folder, "number_of_sub_folders", 0) or 0)):
-            self._walk_pst_folder(folder.get_sub_folder(s_idx), fname, allowed_emails, discovered_emails, by_month)
+            self._walk_pst_folder(
+                folder.get_sub_folder(s_idx),
+                fname,
+                allowed_emails,
+                discovered_emails,
+                by_month,
+                allowed_subjects,
+            )
 
     def extract_pst_or_ost(
-        self, file_path: str, allowed_emails: Optional[Set[str]], discovered_emails: Set[str]
+        self,
+        file_path: str,
+        allowed_emails: Optional[Set[str]],
+        discovered_emails: Set[str],
+        allowed_subjects: Optional[Set[str]] = None,
     ) -> Tuple[Dict[str, List[str]], Optional[str]]:
         """Extrait l'ensemble des courriels d'une archive .pst ou .ost par mois."""
         try:
@@ -158,7 +252,14 @@ class OutlookArchiveExtractor:
             pst_file.open(file_path)
             root = pst_file.get_root_folder()
             if root is not None:
-                self._walk_pst_folder(root, fname, allowed_emails, discovered_emails, by_month)
+                self._walk_pst_folder(
+                    root,
+                    fname,
+                    allowed_emails,
+                    discovered_emails,
+                    by_month,
+                    allowed_subjects,
+                )
             return dict(by_month), None
         except Exception as exc:
             return {}, f"Erreur extraction archive Outlook ({exc})"

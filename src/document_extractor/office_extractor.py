@@ -48,6 +48,7 @@ class OfficeAndDocumentExtractor:
             elif isinstance(item, (list, tuple)) and len(item) > 1:
                 lines.append(str(next(iter(item[1:]))))
         return "\n".join(lines)
+
     def extract_pdf(
         self, pdf_source: Any, display_name: str, is_stream: bool = False
     ) -> Tuple[Optional[str], Optional[str]]:
@@ -96,6 +97,7 @@ class OfficeAndDocumentExtractor:
             return hdr + ocr_t + "\n\n", None
         except Exception as exc:
             return None, f"Erreur OCR image ({exc})"
+
     def extract_docx(self, file_path: str) -> Tuple[Optional[str], Optional[str]]:
         """Extrait paragraphes et tableaux d'un fichier Word .docx."""
         from docx import Document as DocxDocument
@@ -103,7 +105,9 @@ class OfficeAndDocumentExtractor:
         fname: str = os.path.basename(file_path)
         try:
             doc = DocxDocument(file_path)
-            lines: List[str] = [p.text.strip() for p in doc.paragraphs if p.text.strip()]
+            lines: List[str] = [
+                p.text.strip() for p in doc.paragraphs if p.text.strip()
+            ]
             for tbl in doc.tables:
                 for row in tbl.rows:
                     cells = [c.text.strip().replace("\n", " ") for c in row.cells]
@@ -152,6 +156,7 @@ class OfficeAndDocumentExtractor:
             return hdr + txt + "\n\n", None
         except Exception as exc:
             return None, f"Erreur extraction RTF ({exc})"
+
     def extract_xlsx(self, file_path: str) -> Tuple[Optional[str], Optional[str]]:
         """Extrait les feuilles non vides d'un classeur Excel .xlsx."""
         import openpyxl
@@ -164,7 +169,9 @@ class OfficeAndDocumentExtractor:
                 rows: List[str] = []
                 for row in wb[name].iter_rows(values_only=True):
                     vals: List[str] = [
-                        str(int(v)) if isinstance(v, float) and v.is_integer() else str(v or "").strip()
+                        str(int(v))
+                        if isinstance(v, float) and v.is_integer()
+                        else str(v or "").strip()
                         for v in row
                     ]
                     if any(vals):
@@ -201,7 +208,9 @@ class OfficeAndDocumentExtractor:
         except Exception as exc:
             return None, f"Erreur extraction PPTX ({exc})"
 
-    def extract_html_or_ics(self, file_path: str, is_ics: bool = False) -> Tuple[Optional[str], Optional[str]]:
+    def extract_html_or_ics(
+        self, file_path: str, is_ics: bool = False
+    ) -> Tuple[Optional[str], Optional[str]]:
         """Extrait le texte d'une page HTML ou d'un agenda iCalendar .ics."""
         fname: str = os.path.basename(file_path)
         try:
@@ -210,7 +219,9 @@ class OfficeAndDocumentExtractor:
             if is_ics:
                 events: List[str] = []
                 for blk in re.findall(r"(?is)BEGIN:VEVENT(.*?)END:VEVENT", raw):
-                    lines: List[str] = [ln.strip() for ln in blk.splitlines() if ln.strip()]
+                    lines: List[str] = [
+                        ln.strip() for ln in blk.splitlines() if ln.strip()
+                    ]
                     if lines:
                         events.append("\n".join(lines))
                 body: str = "\n---\n".join(events).strip()

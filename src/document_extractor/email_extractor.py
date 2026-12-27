@@ -11,6 +11,7 @@ import mailbox
 import os
 import re
 from typing import Any, DefaultDict, Dict, List, Optional, Set, Tuple
+from document_extractor.email_inspector import EmailArchiveInspector
 from document_extractor.office_extractor import OfficeAndDocumentExtractor
 from document_extractor.text_cleaning import TextCleaningUtils
 
@@ -48,11 +49,18 @@ class EmailArchiveExtractor:
             if ctype in ("text/plain", "text/html"):
                 payload = part.get_payload(decode=True)
                 if isinstance(payload, bytes):
-                    txt = payload.decode(part.get_content_charset() or "utf-8", errors="ignore")
+                    txt = payload.decode(
+                        part.get_content_charset() or "utf-8", errors="ignore"
+                    )
                     (plain_parts if ctype == "text/plain" else html_parts).append(txt)
         if plain_parts:
             return "\n".join(plain_parts).strip()
-        return TextCleaningUtils.html_to_plain_text("\n".join(html_parts)) if html_parts else ""
+        return (
+            TextCleaningUtils.html_to_plain_text("\n".join(html_parts))
+            if html_parts
+            else ""
+        )
+
     def _extract_pdf_attachments(self, msg: Message, label: str) -> List[str]:
         """Extrait le texte des pièces jointes PDF d'un courriel MIME."""
         out: List[str] = []
@@ -60,19 +68,35 @@ class EmailArchiveExtractor:
             return out
         for part in msg.walk():
             fname: str = self.decode_mime_header(part.get_filename())
-            if part.get_content_type() == "application/pdf" or fname.lower().endswith(".pdf"):
+            if part.get_content_type() == "application/pdf" or fname.lower().endswith(
+                ".pdf"
+            ):
                 raw = part.get_payload(decode=True)
                 if isinstance(raw, bytes) and raw:
                     safe: str = re.sub(r'[\r\n<>:"/\\|?*]', "_", fname).strip()
-                    txt, err = self.office_extractor.extract_pdf(raw, safe or f"pj_{label}.pdf", is_stream=True)
+                    txt, err = self.office_extractor.extract_pdf(
+                        raw, safe or f"pj_{label}.pdf", is_stream=True
+                    )
                     if txt and not err:
                         out.append(txt)
         return out
 
     def _format_mime_message(
-        self, msg: Message, fname: str, allowed_emails: Optional[Set[str]], discovered_emails: Set[str]
+        self,
+        msg: Message,
+        fname: str,
+        allowed_emails: Optional[Set[str]],
+        discovered_emails: Set[str],
+        allowed_subjects: Optional[Set[str]] = None,
     ) -> Optional[Tuple[str, str]]:
-        """Formate un message MIME en (période, bloc) s'il passe le filtre."""
+        """Formate un message MIME en (période, bloc) s'il passe les filtres."""
+        subj: str = self.decode_mime_header(msg.get("Subject")) or "(Sans objet)"
+        if allowed_subjects is not None:
+            norm_s: str = TextCleaningUtils.normalize_word(
+                EmailArchiveInspector.normalize_subject(subj)
+            )
+            if norm_s not in allowed_subjects:
+                return None
         msg_mails: Set[str] = set()
         hdrs: List[str] = []
         for h_key in ("From", "To", "Cc"):
@@ -86,7 +110,6 @@ class EmailArchiveExtractor:
                         discovered_emails.add(low_m)
         if allowed_emails and msg_mails and not (msg_mails & allowed_emails):
             return None
-        subj: str = self.decode_mime_header(msg.get("Subject")) or "(Sans objet)"
         raw_dt: str = self.decode_mime_header(msg.get("Date"))
         period, dt_lbl = "Date_Inconnue", (raw_dt or "Date inconnue")
         if raw_dt:
@@ -101,10 +124,18 @@ class EmailArchiveExtractor:
             return None
         att_s: str = ("\n" + "\n".join(pdfs)) if pdfs else ""
         hdr_s: str = ("\n".join(hdrs) + "\n") if hdrs else ""
-        return period, f"{'=' * 40}\nEMAIL : {fname}\nDATE : {dt_lbl}\nOBJET : {subj}\n{hdr_s}{'-' * 40}\n{body}{att_s}\n\n"
+        return (
+            period,
+            f"{'=' * 40}\nEMAIL : {fname}\nDATE : {dt_lbl}\nOBJET :"
+            f" {subj}\n{hdr_s}{'-' * 40}\n{body}{att_s}\n\n",
+        )
 
     def extract_eml_or_mbox(
-        self, file_path: str, allowed_emails: Optional[Set[str]], discovered_emails: Set[str]
+        self,
+        file_path: str,
+        allowed_emails: Optional[Set[str]],
+        discovered_emails: Set[str],
+        allowed_subjects: Optional[Set[str]] = None,
     ) -> Tuple[Dict[str, List[str]], Optional[str]]:
         """Extrait les messages d'un fichier .eml ou .mbox classés par mois AAAA-MM."""
         fname: str = os.path.basename(file_path)
@@ -121,7 +152,9 @@ class EmailArchiveExtractor:
                 mbox_h = mailbox.mbox(file_path)
                 msgs = mbox_h
             for msg in msgs:
-                item = self._format_mime_message(msg, fname, allowed_emails, discovered_emails)
+                item = self._format_mime_message(
+                    msg, fname, allowed_emails, discovered_emails, allowed_subjects
+                )
                 if item:
                     by_month[item[0]].append(item[1])
             return dict(by_month), None

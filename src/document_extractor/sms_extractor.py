@@ -28,9 +28,7 @@ class SmsXmlExtractor:
     @staticmethod
     def normalize_phone(raw_phone: str) -> str:
         """Canonise un numéro français (0XXXXXXXXX) ou international."""
-        cleaned: str = re.sub(
-            r"[\s\u00a0\u202f.\-()]+", "", (raw_phone or "").strip()
-        )
+        cleaned: str = re.sub(r"[\s\u00a0\u202f.\-()]+", "", (raw_phone or "").strip())
         if cleaned.startswith("0033") and len(cleaned) == 13 and cleaned[4:].isdigit():
             return "0" + cleaned[4:]
         if cleaned.startswith("+33") and len(cleaned) == 12 and cleaned[3:].isdigit():
@@ -41,8 +39,12 @@ class SmsXmlExtractor:
 
     @classmethod
     def split_addresses(cls, raw_address: str) -> List[str]:
-        """Découpe une liste d'adresses SMS séparées par ~, ; ou préfixe international."""
-        prepared: str = re.sub(r"(?<!^)(?=\+[1-9]\d{7,}|00[1-9]\d{7,})", "~", (raw_address or "").strip())
+        """
+        Découpe une liste d'adresses SMS séparées par ~, ; ou préfixe international.
+        """
+        prepared: str = re.sub(
+            r"(?<!^)(?=\+[1-9]\d{7,}|00[1-9]\d{7,})", "~", (raw_address or "").strip()
+        )
         nums: List[str] = []
         for part in re.split(r"[~;]+", prepared):
             num: str = cls.normalize_phone(part)
@@ -59,12 +61,15 @@ class SmsXmlExtractor:
                 raw_addr: str = str(elem.attrib.get("address") or "").strip()
                 cname: str = str(elem.attrib.get("contact_name") or "").strip()
                 for num in self.split_addresses(raw_addr):
-                    entry = stats.setdefault(num, {"phone": num, "name": "", "count": 0})
+                    entry = stats.setdefault(
+                        num, {"phone": num, "name": "", "count": 0}
+                    )
                     entry["count"] = int(entry["count"]) + 1
                     if not entry["name"] and cname and cname != "(Unknown)":
                         entry["name"] = cname
             elem.clear()
         return stats
+
     @staticmethod
     def _format_epoch_ms(raw_ts: str) -> Tuple[int, str, str]:
         """Convertit un timestamp millisecondes en (ts_ms, AAAA-MM, libellé)."""
@@ -76,7 +81,10 @@ class SmsXmlExtractor:
         return ts_ms, dt.strftime("%Y-%m"), dt.strftime("%Y-%m-%d %H:%M:%S")
 
     def _parse_sms_element(
-        self, elem: ET.Element, allowed_phones: Optional[Dict[str, str]], discovered_phones: Set[str]
+        self,
+        elem: ET.Element,
+        allowed_phones: Optional[Dict[str, str]],
+        discovered_phones: Set[str],
     ) -> Optional[Tuple[str, int, str]]:
         """Convertit un noeud XML sms/mms en (période, ts_ms, bloc) si autorisé."""
         matched: List[str] = []
@@ -121,13 +129,16 @@ class SmsXmlExtractor:
             self.validate_safe_xml(xml_path)
             for _, elem in ET.iterparse(xml_path, events=("end",)):
                 if elem.tag in ("sms", "mms"):
-                    parsed = self._parse_sms_element(elem, allowed_phones, discovered_phones)
+                    parsed = self._parse_sms_element(
+                        elem, allowed_phones, discovered_phones
+                    )
                     if parsed:
                         by_month[parsed[0]].append((parsed[1], parsed[2]))
                     elem.clear()
-            return {
-                per: "".join(blk for _, blk in sorted(rows, key=lambda item: next(iter(item))))
-                for per, rows in by_month.items()
-            }, []
+            result: Dict[str, str] = {}
+            for per, rows in by_month.items():
+                sorted_rows = sorted(rows, key=lambda item: next(iter(item)))
+                result[per] = "".join(blk for _, blk in sorted_rows)
+            return result, []
         except Exception as exc:
             return {}, [f"{os.path.basename(xml_path)} -> Erreur XML ({exc})"]

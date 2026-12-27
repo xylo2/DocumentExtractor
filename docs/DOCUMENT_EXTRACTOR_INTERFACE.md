@@ -42,14 +42,18 @@ Dataclass regroupant les options d'extraction :
 ## 4. Façade principale (`document_extractor.engine.DocumentExtractor`)
 - `DocumentExtractor(config: Optional[ExtractorConfig] = None, stop_event: Optional[threading.Event] = None)` :
   instancie les extracteurs spécialisés en chargement paresseux.
-- `extract_file(file_path: str, allowed_phones: Optional[Dict[str, str]] = None, allowed_emails: Optional[Set[str]] = None, allowed_chat_names: Optional[Set[str]] = None, allowed_chat_titles: Optional[Set[str]] = None) -> ExtractionBatchResult` :
+- `extract_file(file_path: str, allowed_phones: Optional[Dict[str, str]] = None, allowed_emails: Optional[Set[str]] = None, allowed_chat_names: Optional[Set[str]] = None, allowed_chat_titles: Optional[Set[str]] = None, allowed_email_subjects: Optional[Set[str]] = None) -> ExtractionBatchResult` :
   - Extrait le fichier source en lecture seule, applique les filtres
-    optionnels (contacts SMS, e-mails, conversations) et retourne un
-    `ExtractionBatchResult`.
+    optionnels (contacts SMS, e-mails, conversations, objets e-mails)
+    et retourne un `ExtractionBatchResult`.
   - Lève `FileNotFoundError` si `file_path` est introuvable.
 - `inspect_chat_file(file_path: str) -> Optional[Dict[str, Any]]` :
   retourne `{"platform": str, "title": str, "participants": List[str], "count": int}`
   si `file_path` est un export de messagerie reconnu, sinon `None`.
+- `inspect_email_archive(file_path: str) -> Optional[Dict[str, Any]]` :
+  analyse les en-têtes d'un `.eml`, `.mbox`, `.msg`, `.pst` ou `.ost`
+  sans décoder les corps ni pièces jointes et retourne
+  `{"platform": "Email", "contacts": {email: display_name}, "threads": [...], "total_messages": int}`.
 - `inspect_sms_xml(xml_path: str) -> Dict[str, Dict[str, Any]]` :
   analyse un export SMS Backup & Restore (`.xml`) et retourne les
   statistiques par numéro `{phone: {"phone": str, "name": str, "count": int}}`.

@@ -25,7 +25,13 @@ class TeamsChatExtractor:
     @staticmethod
     def is_teams_json_payload(payload: Any) -> bool:
         """Détecte un export JSON Microsoft Teams."""
-        keys = {"messageType", "messagetype", "createdDateTime", "originalarrivaltime", "imdisplayname"}
+        keys = {
+            "messageType",
+            "messagetype",
+            "createdDateTime",
+            "originalarrivaltime",
+            "imdisplayname",
+        }
         if isinstance(payload, dict):
             if isinstance(payload.get("conversations"), list):
                 return True
@@ -58,23 +64,41 @@ class TeamsChatExtractor:
                 continue
             m_v = re.match(r"^<v\s+([^>]+)>(.*?)(?:</v>)?$", ln)
             if m_v:
-                spk, msg = m_v.group(1).strip(), re.sub(r"<[^>]+>", "", m_v.group(2)).strip()
-                lines.append(f"[{cur_ts}] {spk} : {msg}" if cur_ts else f"{spk} : {msg}")
+                spk, msg = (
+                    m_v.group(1).strip(),
+                    re.sub(r"<[^>]+>", "", m_v.group(2)).strip(),
+                )
+                lines.append(
+                    f"[{cur_ts}] {spk} : {msg}" if cur_ts else f"{spk} : {msg}"
+                )
         if not lines:
             return "", period
-        hdr: str = f"{'=' * 40}\nTRANSCRIPTION RÉUNION TEAMS : {base_name}\n{'-' * 40}\n"
+        hdr: str = (
+            f"{'=' * 40}\nTRANSCRIPTION RÉUNION TEAMS : {base_name}\n{'-' * 40}\n"
+        )
         return hdr + "\n".join(lines) + "\n", period
+
     @staticmethod
     def _extract_sender(msg: Dict[str, Any]) -> Tuple[str, str]:
         """Extrait (Nom, E-mail) d'un message Teams."""
         sender_obj = msg.get("from") or msg.get("sender")
         if isinstance(sender_obj, dict):
-            user_obj = sender_obj.get("user") if isinstance(sender_obj.get("user"), dict) else sender_obj
-            disp: str = str(user_obj.get("displayName") or user_obj.get("name") or "").strip()
-            mail: str = str(user_obj.get("email") or user_obj.get("userPrincipalName") or "").strip()
+            user_obj = (
+                sender_obj.get("user")
+                if isinstance(sender_obj.get("user"), dict)
+                else sender_obj
+            )
+            disp: str = str(
+                user_obj.get("displayName") or user_obj.get("name") or ""
+            ).strip()
+            mail: str = str(
+                user_obj.get("email") or user_obj.get("userPrincipalName") or ""
+            ).strip()
             if disp or mail:
                 return disp or mail, mail
-        disp_d: str = str(msg.get("imdisplayname") or msg.get("displayName") or "").strip()
+        disp_d: str = str(
+            msg.get("imdisplayname") or msg.get("displayName") or ""
+        ).strip()
         mail_d: str = str(msg.get("email") or "").strip()
         if not mail_d and isinstance(sender_obj, str) and "@" in sender_obj:
             m_e = TextCleaningUtils.REGEX_EMAIL.search(sender_obj)
@@ -83,14 +107,18 @@ class TeamsChatExtractor:
         return disp_d or mail_d or "Utilisateur Teams", mail_d
 
     @staticmethod
-    def _collect_conversations(payload: Any, base_title: str) -> Tuple[str, List[List[Any]]]:
+    def _collect_conversations(
+        payload: Any, base_title: str
+    ) -> Tuple[str, List[List[Any]]]:
         """Normalise les listes de messages et le titre d'un JSON Teams."""
         conv_title: str = base_title
         convs: List[List[Any]] = []
         if isinstance(payload, dict) and isinstance(payload.get("conversations"), list):
             for conv in payload["conversations"]:
                 if isinstance(conv, dict):
-                    conv_title = str(conv.get("displayName") or conv.get("id") or base_title)
+                    conv_title = str(
+                        conv.get("displayName") or conv.get("id") or base_title
+                    )
                     msgs = conv.get("MessageList") or conv.get("messages") or []
                     if isinstance(msgs, list):
                         convs.append(msgs)
@@ -111,23 +139,41 @@ class TeamsChatExtractor:
             for msg in msgs:
                 if not isinstance(msg, dict):
                     continue
-                mtype: str = str(msg.get("messageType") or msg.get("messagetype") or "message").lower()
+                mtype: str = str(
+                    msg.get("messageType") or msg.get("messagetype") or "message"
+                ).lower()
                 if mtype not in {"message", "richtext/html", "text"}:
                     continue
-                raw_ts: str = str(msg.get("createdDateTime") or msg.get("originalarrivaltime") or "")
+                raw_ts: str = str(
+                    msg.get("createdDateTime") or msg.get("originalarrivaltime") or ""
+                )
                 period: str = TextCleaningUtils.detect_period(raw_ts) or "Date_Inconnue"
                 sender, mail = self._extract_sender(msg)
                 if mail and "@" in mail:
                     discovered_emails.add(mail.lower())
-                body: str = TextCleaningUtils.html_to_plain_text(str(msg.get("content") or ""))
+                body: str = TextCleaningUtils.html_to_plain_text(
+                    str(msg.get("content") or "")
+                )
                 props = msg.get("properties")
-                files_str: str = str(props.get("files") or "") if isinstance(props, dict) else ""
+                files_str: str = (
+                    str(props.get("files") or "") if isinstance(props, dict) else ""
+                )
                 if not body and not files_str:
                     continue
-                lbl: str = f"{sender} ({mail})" if mail and mail.lower() not in sender.lower() else sender
-                extra: str = f"\n[Pièce(s) jointe(s) : {files_str}]" if files_str else ""
-                buckets.setdefault(period, []).append(f"[{raw_ts}] DE : {lbl}\n{body}{extra}\n{'-' * 40}")
+                lbl: str = (
+                    f"{sender} ({mail})"
+                    if mail and mail.lower() not in sender.lower()
+                    else sender
+                )
+                extra: str = (
+                    f"\n[Pièce(s) jointe(s) : {files_str}]" if files_str else ""
+                )
+                buckets.setdefault(period, []).append(
+                    f"[{raw_ts}] DE : {lbl}\n{body}{extra}\n{'-' * 40}"
+                )
         return {
-            per: f"{'=' * 40}\nMICROSOFT TEAMS : {conv_title}\n{'-' * 40}\n" + "\n".join(rows) + "\n"
+            per: f"{'=' * 40}\nMICROSOFT TEAMS : {conv_title}\n{'-' * 40}\n"
+            + "\n".join(rows)
+            + "\n"
             for per, rows in sorted(buckets.items())
         }

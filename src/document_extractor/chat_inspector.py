@@ -40,20 +40,26 @@ class ChatFileInspector:
     @classmethod
     def extract_messenger_html(cls, file_path: str, raw_html: str) -> Dict[str, str]:
         """Extrait un fil HTML Facebook Messenger par mois AAAA-MM."""
-        cleaned: str = re.sub(r"<(script|style|head)[^>]*>.*?</\1>", "", raw_html, flags=re.I | re.S)
+        cleaned: str = re.sub(
+            r"<(script|style|head)[^>]*>.*?</\1>", "", raw_html, flags=re.I | re.S
+        )
         stem, _ = os.path.splitext(os.path.basename(file_path))
         m_t = re.search(r"<title[^>]*>(.*?)</title>", raw_html, re.I | re.S)
-        title: str = unescape(cls.RE_HTML_TAG.sub("", m_t.group(1))).strip() if m_t else stem
+        title: str = (
+            unescape(cls.RE_HTML_TAG.sub("", m_t.group(1))).strip() if m_t else stem
+        )
         blocks = re.split(
             r"<(?:body|div|p|li|tr|h[1-4])\b[^>]*>|</(?:body|div|p|li|tr|h[1-4])>|<br\s*/?>",
             cleaned,
             flags=re.I,
         )
         lines: List[str] = [
-            ln for b in blocks
+            ln
+            for b in blocks
             if (ln := " ".join(unescape(cls.RE_HTML_TAG.sub(" ", b)).split()).strip())
         ]
         return cls._bucket_messenger_lines(title, lines)
+
     @staticmethod
     def _bucket_messenger_lines(title: str, lines: List[str]) -> Dict[str, str]:
         """Regroupe les lignes extraites d'un fil Messenger par période AAAA-MM."""
@@ -74,14 +80,24 @@ class ChatFileInspector:
                 cur_sender = line
                 continue
             prefix: str = f"{cur_sender} : " if cur_sender else ""
-            target = pending if cur_per == "Date_Inconnue" else buckets.setdefault(cur_per, [])
+            target = (
+                pending
+                if cur_per == "Date_Inconnue"
+                else buckets.setdefault(cur_per, [])
+            )
             target.append(f"{prefix}{line}")
         if pending:
             buckets.setdefault(cur_per, []).extend(pending)
-        return {p: f"MESSENGER : {title}\n" + "\n".join(rows) for p, rows in buckets.items() if rows}
+        return {
+            p: f"MESSENGER : {title}\n" + "\n".join(rows)
+            for p, rows in buckets.items()
+            if rows
+        }
 
     @staticmethod
-    def _inspect_vtt_or_html(file_path: str, ext: str, title: str) -> Optional[Dict[str, Any]]:
+    def _inspect_vtt_or_html(
+        file_path: str, ext: str, title: str
+    ) -> Optional[Dict[str, Any]]:
         """Inspecte une transcription WebVTT Teams ou un export HTML Messenger."""
         with open(file_path, "r", encoding="utf-8", errors="ignore") as f_in:
             sample: str = f_in.read(65536)
@@ -97,14 +113,27 @@ class ChatFileInspector:
                     spk: str = m_v.group(1).strip()
                     if spk and spk not in parts:
                         parts.append(spk)
-            return {"platform": "Microsoft Teams", "title": title, "participants": parts, "count": max(1, cnt)}
+            return {
+                "platform": "Microsoft Teams",
+                "title": title,
+                "participants": parts,
+                "count": max(1, cnt),
+            }
         if not ChatFileInspector.is_messenger_html(file_path, sample):
             return None
         m_t = re.search(r"<title[^>]*>(.*?)</title>", sample, re.I | re.S)
         t_h: str = re.sub(r"<[^>]+>", "", m_t.group(1)).strip() if m_t else title
-        return {"platform": "Messenger", "title": t_h or title, "participants": [], "count": 1}
+        return {
+            "platform": "Messenger",
+            "title": t_h or title,
+            "participants": [],
+            "count": 1,
+        }
+
     @classmethod
-    def _inspect_whatsapp_or_json(cls, file_path: str, ext: str, title: str) -> Optional[Dict[str, Any]]:
+    def _inspect_whatsapp_or_json(
+        cls, file_path: str, ext: str, title: str
+    ) -> Optional[Dict[str, Any]]:
         """Inspecte un export texte WhatsApp ou JSON multi-plateforme."""
         if ext in {".txt", ".md", ".csv", ".log"}:
             with open(file_path, "r", encoding="utf-8", errors="ignore") as f_t:
@@ -112,7 +141,9 @@ class ChatFileInspector:
             parts: List[str] = []
             cnt_w: int = 0
             for ln in lines_t:
-                m_w = cls.RE_WA.match(ln.replace("\u202f", " ").replace("\xa0", " ").strip())
+                m_w = cls.RE_WA.match(
+                    ln.replace("\u202f", " ").replace("\xa0", " ").strip()
+                )
                 if m_w:
                     cnt_w += 1
                     spk: str = m_w.group(3).strip()
@@ -120,7 +151,16 @@ class ChatFileInspector:
                         parts.append(spk)
             m_wa_t = re.search(r"(?:avec|with)\s+(.+)$", title, re.I)
             wa_title: str = m_wa_t.group(1).strip() if m_wa_t else title
-            return {"platform": "WhatsApp", "title": wa_title, "participants": parts, "count": cnt_w} if cnt_w else None
+            return (
+                {
+                    "platform": "WhatsApp",
+                    "title": wa_title,
+                    "participants": parts,
+                    "count": cnt_w,
+                }
+                if cnt_w
+                else None
+            )
         if ext != ".json":
             return None
         try:
@@ -131,20 +171,58 @@ class ChatFileInspector:
         return cls._parse_json_metadata(data, title)
 
     @staticmethod
-    def _parse_json_metadata(data: Any, default_title: str) -> Optional[Dict[str, Any]]:
+    def _extract_msg_sender_name(msg: Dict[str, Any]) -> str:
+        """Extrait le nom d'affichage d'un expéditeur dans un message JSON."""
+        raw_c = (
+            msg.get("creator")
+            or msg.get("sender_name")
+            or msg.get("from")
+            or msg.get("author")
+            or msg.get("sourceName")
+            or msg.get("sender")
+        )
+        if not isinstance(raw_c, dict):
+            return str(raw_c or "").strip()
+        u = raw_c.get("user") if isinstance(raw_c.get("user"), dict) else raw_c
+        return str(
+            u.get("displayName") or u.get("name") or u.get("email") or ""
+        ).strip()
+
+    @classmethod
+    def _parse_json_metadata(
+        cls, data: Any, default_title: str
+    ) -> Optional[Dict[str, Any]]:
         """Extrait plateforme, titre et participants depuis un objet JSON chargé."""
         if not isinstance(data, (dict, list)):
             return None
         plat, title, parts = "Messagerie", default_title, []
         if isinstance(data, dict):
-            title = str(data.get("channelName") or data.get("displayName") or data.get("name") or data.get("title") or title)
-            for p_it in data.get("participants", []) if isinstance(data.get("participants"), list) else []:
-                val: str = str((p_it.get("name") if isinstance(p_it, dict) else p_it) or "").strip()
+            title = str(
+                data.get("channelName")
+                or data.get("displayName")
+                or data.get("name")
+                or data.get("title")
+                or title
+            )
+            for p_it in (
+                data.get("participants", [])
+                if isinstance(data.get("participants"), list)
+                else []
+            ):
+                val: str = str(
+                    (p_it.get("name") if isinstance(p_it, dict) else p_it) or ""
+                ).strip()
                 if val and val not in parts:
                     parts.append(val)
-            if isinstance(data.get("guild"), dict) or isinstance(data.get("channel"), dict):
+            if isinstance(data.get("guild"), dict) or isinstance(
+                data.get("channel"), dict
+            ):
                 plat = "Discord"
-            elif data.get("type") in {"personal_chat", "private_group", "private_supergroup"}:
+            elif data.get("type") in {
+                "personal_chat",
+                "private_group",
+                "private_supergroup",
+            }:
                 plat = "Telegram"
             elif isinstance(data.get("conversations"), list):
                 plat = "Microsoft Teams"
@@ -153,12 +231,15 @@ class ChatFileInspector:
             return None
         for m in msgs[:200]:
             if isinstance(m, dict):
-                raw_c = m.get("creator") or m.get("sender_name") or m.get("from") or m.get("author") or m.get("sourceName") or m.get("sender")
-                u = (raw_c.get("user") if isinstance(raw_c.get("user"), dict) else raw_c) if isinstance(raw_c, dict) else {}
-                name: str = str((u.get("displayName") or u.get("name") or u.get("email")) if isinstance(raw_c, dict) else (raw_c or "")).strip()
+                name: str = cls._extract_msg_sender_name(m)
                 if name and name not in parts:
                     parts.append(name)
-        return {"platform": plat, "title": title, "participants": parts, "count": len(msgs)}
+        return {
+            "platform": plat,
+            "title": title,
+            "participants": parts,
+            "count": len(msgs),
+        }
 
     @classmethod
     def inspect_chat_file(cls, file_path: str) -> Optional[Dict[str, Any]]:
