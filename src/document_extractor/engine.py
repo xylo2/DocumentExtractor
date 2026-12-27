@@ -5,7 +5,7 @@
 import json
 import os
 import threading
-from typing import Any, Dict, FrozenSet, Optional, Set
+from typing import Any, Callable, Dict, FrozenSet, Optional, Set
 from document_extractor.chat_extractor import MultiPlatformChatExtractor
 from document_extractor.chat_inspector import ChatFileInspector
 from document_extractor.config import ExtractorConfig
@@ -93,9 +93,14 @@ class DocumentExtractor:
         return ChatFileInspector.inspect_chat_file(file_path)
 
     @staticmethod
-    def inspect_email_archive(file_path: str) -> Optional[Dict[str, Any]]:
+    def inspect_email_archive(
+        file_path: str,
+        on_progress: Optional[Callable[[int], None]] = None,
+    ) -> Optional[Dict[str, Any]]:
         """Retourne les correspondants et fils de discussion d'une archive e-mail."""
-        return EmailArchiveInspector.inspect_email_archive(file_path)
+        return EmailArchiveInspector.inspect_email_archive(
+            file_path, on_progress=on_progress
+        )
 
     def inspect_sms_xml(self, xml_path: str) -> Dict[str, Dict[str, Any]]:
         """Retourne les statistiques par numéro d'un export SMS XML."""

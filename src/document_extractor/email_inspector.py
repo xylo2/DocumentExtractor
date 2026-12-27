@@ -8,7 +8,7 @@ from email.utils import getaddresses
 import mailbox
 import os
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 _REPLY_PREFIX_RE = re.compile(r"^(?:\s*(?:re|fw|fwd|tr|rep|rép)\s*:\s*)+", re.I)
 
@@ -94,9 +94,11 @@ class EmailArchiveInspector:
         ext: str,
         contacts: Dict[str, str],
         threads: Dict[str, Dict[str, Any]],
+        on_progress: Optional[Callable[[int], None]] = None,
     ) -> None:
         """Parcourt uniquement les en-têtes d'un .eml ou .mbox."""
         mbox_h: Optional[mailbox.mbox] = None
+        seen_count: int = 0
         try:
             if ext == ".eml":
                 with open(file_path, "rb") as f_in:
@@ -108,6 +110,9 @@ class EmailArchiveInspector:
                 hdrs = [cls._decode_header(msg.get(k)) for k in ("From", "To", "Cc")]
                 subj = cls._decode_header(msg.get("Subject"))
                 cls._record_message_headers(hdrs, subj, contacts, threads)
+                seen_count += 1
+                if on_progress is not None and seen_count % 250 == 0:
+                    on_progress(seen_count)
         except Exception:
             pass
         finally:
@@ -147,6 +152,8 @@ class EmailArchiveInspector:
         folder: Any,
         contacts: Dict[str, str],
         threads: Dict[str, Dict[str, Any]],
+        counter: List[int],
+        on_progress: Optional[Callable[[int], None]] = None,
     ) -> None:
         """Parcourt récursivement les en-têtes d'un dossier PST/OST."""
         for idx in range(int(getattr(folder, "number_of_sub_messages", 0) or 0)):
@@ -156,8 +163,13 @@ class EmailArchiveInspector:
             subj = str(getattr(msg, "subject", "") or "").strip()
             hdr_list = [sender_s] + cls._extract_addresses_from_raw_headers(hdrs_raw)
             cls._record_message_headers(hdr_list, subj, contacts, threads)
+            counter[0] += 1
+            if on_progress is not None and counter[0] % 250 == 0:
+                on_progress(counter[0])
         for s_idx in range(int(getattr(folder, "number_of_sub_folders", 0) or 0)):
-            cls._walk_pst_headers(folder.get_sub_folder(s_idx), contacts, threads)
+            cls._walk_pst_headers(
+                folder.get_sub_folder(s_idx), contacts, threads, counter, on_progress
+            )
 
     @classmethod
     def _scan_pst_or_ost(
@@ -165,6 +177,7 @@ class EmailArchiveInspector:
         file_path: str,
         contacts: Dict[str, str],
         threads: Dict[str, Dict[str, Any]],
+        on_progress: Optional[Callable[[int], None]] = None,
     ) -> None:
         """Ouvre une archive .pst ou .ost pour indexer ses en-têtes."""
         try:
@@ -176,7 +189,7 @@ class EmailArchiveInspector:
             pst_file.open(file_path)
             root = pst_file.get_root_folder()
             if root is not None:
-                cls._walk_pst_headers(root, contacts, threads)
+                cls._walk_pst_headers(root, contacts, threads, [0], on_progress)
         except Exception:
             pass
         finally:
@@ -186,7 +199,11 @@ class EmailArchiveInspector:
                 pass
 
     @classmethod
-    def inspect_email_archive(cls, file_path: str) -> Optional[Dict[str, Any]]:
+    def inspect_email_archive(
+        cls,
+        file_path: str,
+        on_progress: Optional[Callable[[int], None]] = None,
+    ) -> Optional[Dict[str, Any]]:
         """Retourne les correspondants et fils de discussion d'un fichier e-mail."""
         if not cls.is_email_archive(file_path):
             return None
@@ -194,11 +211,11 @@ class EmailArchiveInspector:
         contacts: Dict[str, str] = {}
         threads: Dict[str, Dict[str, Any]] = {}
         if ext in {".eml", ".mbox"}:
-            cls._scan_eml_or_mbox(file_path, ext, contacts, threads)
+            cls._scan_eml_or_mbox(file_path, ext, contacts, threads, on_progress)
         elif ext == ".msg":
             cls._scan_msg(file_path, contacts, threads)
         elif ext in {".pst", ".ost"}:
-            cls._scan_pst_or_ost(file_path, contacts, threads)
+            cls._scan_pst_or_ost(file_path, contacts, threads, on_progress)
         formatted_threads: List[Dict[str, Any]] = []
         for entry in threads.values():
             formatted_threads.append(
@@ -213,9 +230,12 @@ class EmailArchiveInspector:
         formatted_threads.sort(
             key=lambda it: (-int(it["count"]), str(it["title"]).lower())
         )
+        total: int = sum(int(t["count"]) for t in formatted_threads)
+        if on_progress is not None and total > 0:
+            on_progress(total)
         return {
             "platform": "Email",
             "contacts": contacts,
             "threads": formatted_threads,
-            "total_messages": sum(int(t["count"]) for t in formatted_threads),
+            "total_messages": total,
         }
