@@ -10,6 +10,7 @@ import os
 import re
 import time
 from typing import Any, Callable, Dict, List, Optional, Set
+from document_extractor.exchange_address_decoder import resolve_exchange_contact
 from document_extractor.pst_inspector_helpers import (
     count_pst_messages,
     emit_scan_progress,
@@ -85,16 +86,19 @@ class EmailArchiveInspector:
             if not hdr:
                 continue
             for disp_name, addr in getaddresses([hdr]):
-                low: str = addr.strip().lower()
+                low, clean_d, is_ex = resolve_exchange_contact(addr, disp_name)
                 if "@" not in low:
                     continue
-                clean_d: str = " ".join(disp_name.split()).strip()
                 if low not in contacts or (not contacts[low] and clean_d):
                     contacts[low] = clean_d
                 if contact_counts is not None and low not in seen_in_msg:
                     seen_in_msg.add(low)
                     contact_counts[low] = int(contact_counts.get(low, 0)) + 1
-                label: str = f"{clean_d} ({low})" if clean_d else low
+                label: str = (
+                    (clean_d or "Contact Exchange")
+                    if is_ex
+                    else (f"{clean_d} ({low})" if clean_d else low)
+                )
                 if low not in thread["emails"]:
                     thread["emails"].add(low)
                     thread["participants"].append(label)
