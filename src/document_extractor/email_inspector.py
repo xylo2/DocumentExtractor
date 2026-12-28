@@ -15,6 +15,7 @@ from document_extractor.pst_inspector_helpers import (
     emit_scan_progress,
     walk_pst_headers,
 )
+from document_extractor.text_cleaning import TextCleaningUtils
 
 _REPLY_PREFIX_RE = re.compile(r"^(?:\s*(?:re|fw|fwd|tr|rep|rép)\s*:\s*)+", re.I)
 
@@ -40,16 +41,16 @@ class EmailArchiveInspector:
 
     @staticmethod
     def _decode_header(raw_val: Optional[str]) -> str:
-        """Décode un en-tête MIME RFC 2047."""
+        """Décode un en-tête MIME RFC 2047 avec repli CP1252/Latin-1."""
         if not raw_val:
             return ""
         parts: List[str] = []
         for chunk, enc in decode_header(raw_val):
             if isinstance(chunk, bytes):
-                parts.append(chunk.decode(enc or "utf-8", errors="ignore"))
+                parts.append(TextCleaningUtils.decode_bytes_smart(chunk, enc))
             else:
                 parts.append(str(chunk))
-        return "".join(parts).strip()
+        return TextCleaningUtils.clean_text("".join(parts))
 
     @classmethod
     def _extract_addresses_from_raw_headers(cls, raw_headers: str) -> List[str]:
@@ -153,10 +154,12 @@ class EmailArchiveInspector:
         try:
             msg_obj = extract_msg.Message(file_path)
             hdrs = [
-                str(getattr(msg_obj, attr, "") or "").strip()
+                TextCleaningUtils.clean_text(str(getattr(msg_obj, attr, "") or ""))
                 for attr in ("sender", "to", "cc")
             ]
-            subj = str(getattr(msg_obj, "subject", "") or "").strip()
+            subj = TextCleaningUtils.clean_text(
+                str(getattr(msg_obj, "subject", "") or "")
+            )
             cls._record_message_headers(hdrs, subj, contacts, threads, contact_counts)
         except Exception:
             pass

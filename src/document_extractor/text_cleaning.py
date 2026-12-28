@@ -68,6 +68,36 @@ class TextCleaningUtils:
         r"|(?:\+|00)(?!33\b)[1-9]\d{0,2}(?:[\s.\-()/,]*\d){6,12}"
     )
 
+    @staticmethod
+    def decode_bytes_smart(raw: bytes, preferred_encoding: Optional[str] = None) -> str:
+        """Décode des octets avec repli UTF-8 -> CP1252 -> Latin-1 sans perte."""
+        if not raw:
+            return ""
+        if raw.startswith(b"\xff\xfe"):
+            return raw[2:].decode("utf-16-le", errors="replace")
+        if raw.startswith(b"\xfe\xff"):
+            return raw[2:].decode("utf-16-be", errors="replace")
+        if b"\x00" in raw[:64] and len(raw) % 2 == 0:
+            try:
+                return raw.decode("utf-16-le")
+            except UnicodeDecodeError:
+                pass
+        candidates = []
+        if preferred_encoding:
+            candidates.append(preferred_encoding)
+        candidates.extend(["utf-8", "cp1252", "latin-1"])
+        seen = set()
+        for enc in candidates:
+            low = enc.strip().lower()
+            if not low or low in seen:
+                continue
+            seen.add(low)
+            try:
+                return raw.decode(low)
+            except (UnicodeDecodeError, LookupError):
+                continue
+        return raw.decode("cp1252", errors="replace")
+
     @classmethod
     def clean_text(cls, text: str) -> str:
         """Répare le mojibake et normalise les sauts de ligne."""

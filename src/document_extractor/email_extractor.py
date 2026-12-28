@@ -25,16 +25,16 @@ class EmailArchiveExtractor:
 
     @staticmethod
     def decode_mime_header(raw_val: Optional[str]) -> str:
-        """Décode un en-tête MIME RFC 2047."""
+        """Décode un en-tête MIME RFC 2047 avec repli CP1252/Latin-1."""
         if not raw_val:
             return ""
         parts: List[str] = []
         for chunk, enc in decode_header(raw_val):
             if isinstance(chunk, bytes):
-                parts.append(chunk.decode(enc or "utf-8", errors="ignore"))
+                parts.append(TextCleaningUtils.decode_bytes_smart(chunk, enc))
             else:
                 parts.append(str(chunk))
-        return "".join(parts).strip()
+        return TextCleaningUtils.clean_text("".join(parts))
 
     @staticmethod
     def _extract_body(msg: Message) -> str:
@@ -49,12 +49,12 @@ class EmailArchiveExtractor:
             if ctype in ("text/plain", "text/html"):
                 payload = part.get_payload(decode=True)
                 if isinstance(payload, bytes):
-                    txt = payload.decode(
-                        part.get_content_charset() or "utf-8", errors="ignore"
+                    txt = TextCleaningUtils.decode_bytes_smart(
+                        payload, part.get_content_charset()
                     )
                     (plain_parts if ctype == "text/plain" else html_parts).append(txt)
         if plain_parts:
-            return "\n".join(plain_parts).strip()
+            return TextCleaningUtils.clean_text("\n".join(plain_parts))
         return (
             TextCleaningUtils.html_to_plain_text("\n".join(html_parts))
             if html_parts
