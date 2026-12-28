@@ -48,11 +48,11 @@ class ChatFileInspector:
         title: str = (
             unescape(cls.RE_HTML_TAG.sub("", m_t.group(1))).strip() if m_t else stem
         )
-        blocks = re.split(
-            r"<(?:body|div|p|li|tr|h[1-4])\b[^>]*>|</(?:body|div|p|li|tr|h[1-4])>|<br\s*/?>",
-            cleaned,
-            flags=re.I,
+        split_pat: str = (
+            r"<(?:body|div|p|li|tr|h[1-4])\b[^>]*>"
+            r"|</(?:body|div|p|li|tr|h[1-4])>|<br\s*/?>"
         )
+        blocks = re.split(split_pat, cleaned, flags=re.I)
         lines: List[str] = [
             ln
             for b in blocks

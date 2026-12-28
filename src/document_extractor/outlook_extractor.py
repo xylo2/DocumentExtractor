@@ -148,6 +148,31 @@ class OutlookArchiveExtractor:
             if msg_obj is not None and hasattr(msg_obj, "close"):
                 msg_obj.close()
 
+    @staticmethod
+    def _format_pst_period(msg: Any) -> Tuple[str, str]:
+        """Extrait (période AAAA-MM, date affichable) d'un message PST/OST."""
+        dt_obj = getattr(msg, "delivery_time", None) or getattr(
+            msg, "creation_time", None
+        )
+        if hasattr(dt_obj, "strftime"):
+            return dt_obj.strftime("%Y-%m"), dt_obj.strftime("%Y-%m-%d %H:%M:%S")
+        raw_dt: str = str(dt_obj or "")
+        period: str = TextCleaningUtils.detect_period(raw_dt) or "Date_Inconnue"
+        return period, raw_dt or "Date inconnue"
+
+    def _extract_pst_pdfs(self, msg: Any) -> List[str]:
+        """Extrait le texte des pièces jointes PDF d'un message PST/OST."""
+        pdfs: List[str] = []
+        for j in range(int(getattr(msg, "number_of_attachments", 0) or 0)):
+            att = msg.get_attachment(j)
+            fn: str = str(getattr(att, "name", "") or "")
+            sz: int = int(getattr(att, "size", 0) or 0)
+            if fn.lower().endswith(".pdf") and sz > 0 and hasattr(att, "read_buffer"):
+                pt = self._extract_pdf_bytes(att.read_buffer(sz), fn)
+                if pt:
+                    pdfs.append(pt)
+        return pdfs
+
     def _parse_pst_message(
         self,
         msg: Any,
@@ -166,31 +191,11 @@ class OutlookArchiveExtractor:
         self._collect_emails([sender_s, hdrs_raw], msg_mails, discovered_emails)
         if allowed_emails and msg_mails and not (msg_mails & allowed_emails):
             return None
-        dt_obj = getattr(msg, "delivery_time", None) or getattr(
-            msg, "creation_time", None
-        )
-        period: str = (
-            dt_obj.strftime("%Y-%m")
-            if hasattr(dt_obj, "strftime")
-            else (TextCleaningUtils.detect_period(str(dt_obj or "")) or "Date_Inconnue")
-        )
-        dt_lbl: str = (
-            dt_obj.strftime("%Y-%m-%d %H:%M:%S")
-            if hasattr(dt_obj, "strftime")
-            else str(dt_obj or "Date inconnue")
-        )
+        period, dt_lbl = self._format_pst_period(msg)
         body: str = self._decode_html_or_text(
             getattr(msg, "plain_text_body", ""), getattr(msg, "html_body", None)
         )
-        pdfs: List[str] = []
-        for j in range(int(getattr(msg, "number_of_attachments", 0) or 0)):
-            att = msg.get_attachment(j)
-            fn: str = str(getattr(att, "name", "") or "")
-            sz: int = int(getattr(att, "size", 0) or 0)
-            if fn.lower().endswith(".pdf") and sz > 0 and hasattr(att, "read_buffer"):
-                pt = self._extract_pdf_bytes(att.read_buffer(sz), fn)
-                if pt:
-                    pdfs.append(pt)
+        pdfs: List[str] = self._extract_pst_pdfs(msg)
         if not body and not pdfs:
             return None
         from_ln: str = f"DE : {sender_s}\n" if sender_s else ""

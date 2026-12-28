@@ -8,7 +8,13 @@ from email.utils import getaddresses
 import mailbox
 import os
 import re
+import time
 from typing import Any, Callable, Dict, List, Optional, Set
+from document_extractor.pst_inspector_helpers import (
+    count_pst_messages,
+    emit_scan_progress,
+    walk_pst_headers,
+)
 
 _REPLY_PREFIX_RE = re.compile(r"^(?:\s*(?:re|fw|fwd|tr|rep|rép)\s*:\s*)+", re.I)
 
@@ -92,18 +98,6 @@ class EmailArchiveInspector:
                     thread["emails"].add(low)
                     thread["participants"].append(label)
 
-    @staticmethod
-    def _emit_progress(
-        on_progress: Optional[Callable[..., None]], current: int, total: int
-    ) -> None:
-        """Appelle le rappel de progression (signature 2 ou 1 argument)."""
-        if on_progress is None:
-            return
-        try:
-            on_progress(current, total)
-        except TypeError:
-            on_progress(current)
-
     @classmethod
     def _scan_eml_or_mbox(
         cls,
@@ -117,6 +111,7 @@ class EmailArchiveInspector:
         """Parcourt uniquement les en-têtes d'un .eml ou .mbox."""
         mbox_h: Optional[mailbox.mbox] = None
         seen_count: int = 0
+        last_emit: float = 0.0
         try:
             if ext == ".eml":
                 with open(file_path, "rb") as f_in:
@@ -131,8 +126,10 @@ class EmailArchiveInspector:
                     hdrs, subj, contacts, threads, contact_counts
                 )
                 seen_count += 1
-                if seen_count % 250 == 0:
-                    cls._emit_progress(on_progress, seen_count, 0)
+                now: float = time.monotonic()
+                if seen_count == 1 or seen_count % 25 == 0 or (now - last_emit) >= 0.25:
+                    last_emit = now
+                    emit_scan_progress(on_progress, seen_count, 0)
         except Exception:
             pass
         finally:
@@ -168,47 +165,6 @@ class EmailArchiveInspector:
                 msg_obj.close()
 
     @classmethod
-    def _count_pst_messages(cls, folder: Any) -> int:
-        """Compte rapidement le nombre total de messages dans l'arbre PST."""
-        total: int = int(getattr(folder, "number_of_sub_messages", 0) or 0)
-        for s_idx in range(int(getattr(folder, "number_of_sub_folders", 0) or 0)):
-            total += cls._count_pst_messages(folder.get_sub_folder(s_idx))
-        return total
-
-    @classmethod
-    def _walk_pst_headers(
-        cls,
-        folder: Any,
-        contacts: Dict[str, str],
-        threads: Dict[str, Dict[str, Any]],
-        contact_counts: Dict[str, int],
-        state: List[int],
-        on_progress: Optional[Callable[..., None]] = None,
-    ) -> None:
-        """Parcourt récursivement les en-têtes d'un dossier PST/OST."""
-        for idx in range(int(getattr(folder, "number_of_sub_messages", 0) or 0)):
-            msg = folder.get_sub_message(idx)
-            hdrs_raw = str(getattr(msg, "transport_headers", "") or "")
-            sender_s = str(getattr(msg, "sender_name", "") or "").strip()
-            subj = str(getattr(msg, "subject", "") or "").strip()
-            hdr_list = [sender_s] + cls._extract_addresses_from_raw_headers(hdrs_raw)
-            cls._record_message_headers(
-                hdr_list, subj, contacts, threads, contact_counts
-            )
-            state[0] += 1
-            if state[0] % 250 == 0:
-                cls._emit_progress(on_progress, state[0], state[1])
-        for s_idx in range(int(getattr(folder, "number_of_sub_folders", 0) or 0)):
-            cls._walk_pst_headers(
-                folder.get_sub_folder(s_idx),
-                contacts,
-                threads,
-                contact_counts,
-                state,
-                on_progress,
-            )
-
-    @classmethod
     def _scan_pst_or_ost(
         cls,
         file_path: str,
@@ -227,10 +183,19 @@ class EmailArchiveInspector:
             pst_file.open(file_path)
             root = pst_file.get_root_folder()
             if root is not None:
-                total_est: int = cls._count_pst_messages(root)
-                cls._emit_progress(on_progress, 0, total_est)
-                cls._walk_pst_headers(
-                    root, contacts, threads, contact_counts, [0, total_est], on_progress
+                total_est: int = count_pst_messages(
+                    root, [0, 0, time.monotonic()], on_progress
+                )
+                emit_scan_progress(on_progress, 0, total_est)
+                walk_pst_headers(
+                    root,
+                    cls._extract_addresses_from_raw_headers,
+                    cls._record_message_headers,
+                    contacts,
+                    threads,
+                    contact_counts,
+                    [0, total_est, time.monotonic()],
+                    on_progress,
                 )
         except Exception:
             pass
@@ -263,22 +228,21 @@ class EmailArchiveInspector:
             cls._scan_pst_or_ost(
                 file_path, contacts, threads, contact_counts, on_progress
             )
-        formatted_threads: List[Dict[str, Any]] = []
-        for entry in threads.values():
-            formatted_threads.append(
-                {
-                    "platform": "Email",
-                    "title": entry["title"],
-                    "participants": list(entry["participants"]),
-                    "emails": sorted(entry["emails"]),
-                    "count": int(entry["count"]),
-                }
-            )
+        formatted_threads: List[Dict[str, Any]] = [
+            {
+                "platform": "Email",
+                "title": entry["title"],
+                "participants": list(entry["participants"]),
+                "emails": sorted(entry["emails"]),
+                "count": int(entry["count"]),
+            }
+            for entry in threads.values()
+        ]
         formatted_threads.sort(
             key=lambda it: (-int(it["count"]), str(it["title"]).lower())
         )
         total: int = sum(int(t["count"]) for t in formatted_threads)
-        cls._emit_progress(on_progress, total, total)
+        emit_scan_progress(on_progress, total, total)
         return {
             "platform": "Email",
             "contacts": contacts,

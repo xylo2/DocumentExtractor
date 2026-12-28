@@ -11,7 +11,7 @@ from document_extractor.chat_inspector import ChatFileInspector
 from document_extractor.config import ExtractorConfig
 from document_extractor.document_dispatch import (
     dispatch_html_or_whatsapp,
-    dispatch_office_or_text,
+    extract_office_fallback,
 )
 from document_extractor.email_extractor import EmailArchiveExtractor
 from document_extractor.email_inspector import EmailArchiveInspector
@@ -206,6 +206,23 @@ class DocumentExtractor:
                 )
             )
 
+    def _extract_sms_xml(
+        self,
+        file_path: str,
+        stem: str,
+        allowed_phones: Optional[Dict[str, str]],
+        res: ExtractionBatchResult,
+    ) -> None:
+        """Extrait un export SMS XML dans le résultat."""
+        by_m, errs = self.sms.extract_sms_xml(
+            file_path, allowed_phones, res.discovered_phones
+        )
+        res.warnings.extend(errs)
+        for per, body in sorted(by_m.items()):
+            res.documents.append(
+                ExtractedDocument(per, "SMS", f"sms_{stem}.txt", body, file_path)
+            )
+
     def extract_file(
         self,
         file_path: str,
@@ -223,14 +240,7 @@ class DocumentExtractor:
         stem, ext_raw = os.path.splitext(fname)
         ext: str = ext_raw.lower()
         if ext == ".xml":
-            by_m, errs = self.sms.extract_sms_xml(
-                file_path, allowed_phones, res.discovered_phones
-            )
-            res.warnings.extend(errs)
-            for per, body in sorted(by_m.items()):
-                res.documents.append(
-                    ExtractedDocument(per, "SMS", f"sms_{stem}.txt", body, file_path)
-                )
+            self._extract_sms_xml(file_path, stem, allowed_phones, res)
             return res
         if ext in {".eml", ".mbox", ".msg", ".pst", ".ost"}:
             self._extract_email_archive(
@@ -244,31 +254,22 @@ class DocumentExtractor:
         if ext == ".csv" and self.chats.is_contact_catalog(file_path):
             return res
         if ext in {".html", ".htm", ".txt", ".md", ".csv", ".log"}:
-            chat_res = dispatch_html_or_whatsapp(
-                self.chats,
-                file_path,
-                fname,
-                ext,
-                allowed_chat_names,
-                allowed_chat_titles,
-                self._is_chat_title_allowed,
-                self._collect_identifiers,
-                res,
-            )
-            if chat_res is not None:
+            if (
+                dispatch_html_or_whatsapp(
+                    self.chats,
+                    file_path,
+                    fname,
+                    ext,
+                    allowed_chat_names,
+                    allowed_chat_titles,
+                    self._is_chat_title_allowed,
+                    self._collect_identifiers,
+                    res,
+                )
+                is not None
+            ):
                 return res
-        raw_txt, err_msg = dispatch_office_or_text(self.office, file_path, fname, ext)
-        if err_msg:
-            res.warnings.append(err_msg)
-        if raw_txt:
-            self._collect_identifiers(raw_txt, res)
-            per = TextCleaningUtils.resolve_period(raw_txt, fname, file_path)
-            cat: str = (
-                "PDF"
-                if ext == ".pdf"
-                else ("Images" if ext in {".png", ".jpg", ".jpeg"} else "Documents")
-            )
-            res.documents.append(
-                ExtractedDocument(per, cat, f"{stem}.txt", raw_txt, file_path)
-            )
+        extract_office_fallback(
+            self.office, file_path, fname, stem, ext, self._collect_identifiers, res
+        )
         return res
