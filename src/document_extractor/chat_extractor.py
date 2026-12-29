@@ -9,8 +9,10 @@ import datetime
 import json
 import os
 import re
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 from document_extractor.text_cleaning import TextCleaningUtils
+
+ProgressCallback = Callable[[int, int], None]
 
 
 class MultiPlatformChatExtractor:
@@ -218,11 +220,19 @@ class MultiPlatformChatExtractor:
         }
 
     def extract_json_chat(
-        self, file_path: str, payload: Any, allowed_names: Optional[Set[str]] = None
+        self,
+        file_path: str,
+        payload: Any,
+        allowed_names: Optional[Set[str]] = None,
+        on_progress: Optional[ProgressCallback] = None,
     ) -> Dict[str, str]:
         """Extrait une discussion JSON (Google Chat, Messenger, Signal, Telegram)."""
         buckets: Dict[str, List[str]] = {}
-        for sender, body, ts in self._iter_json_messages(payload):
+        rows = self._iter_json_messages(payload)
+        total_rows: int = len(rows)
+        for idx, (sender, body, ts) in enumerate(rows, start=1):
+            if on_progress is not None and (idx == 1 or idx % 150 == 0):
+                on_progress(idx, total_rows)
             if not self._is_sender_allowed(sender, allowed_names):
                 continue
             period: str = self._ts_to_period(ts)

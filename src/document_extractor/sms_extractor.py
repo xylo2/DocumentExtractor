@@ -6,8 +6,10 @@ from collections import defaultdict
 import datetime
 import os
 import re
-from typing import Any, DefaultDict, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, DefaultDict, Dict, List, Optional, Set, Tuple
 import xml.etree.ElementTree as ET
+
+ProgressCallback = Callable[[int, int], None]
 
 
 class SmsXmlExtractor:
@@ -122,13 +124,20 @@ class SmsXmlExtractor:
         xml_path: str,
         allowed_phones: Optional[Dict[str, str]],
         discovered_phones: Set[str],
+        on_progress: Optional[ProgressCallback] = None,
     ) -> Tuple[Dict[str, str], List[str]]:
         """Extrait les SMS/MMS filtrés et regroupés par mois AAAA-MM."""
         by_month: DefaultDict[str, List[Tuple[int, str]]] = defaultdict(list)
         try:
             self.validate_safe_xml(xml_path)
+            seen_cnt: int = 0
             for _, elem in ET.iterparse(xml_path, events=("end",)):
                 if elem.tag in ("sms", "mms"):
+                    seen_cnt += 1
+                    if on_progress is not None and (
+                        seen_cnt == 1 or seen_cnt % 150 == 0
+                    ):
+                        on_progress(seen_cnt, 0)
                     parsed = self._parse_sms_element(
                         elem, allowed_phones, discovered_phones
                     )

@@ -6,10 +6,18 @@ from collections import defaultdict
 import email.utils
 import os
 import re
-from typing import Any, DefaultDict, Dict, List, Optional, Set, Tuple
+import threading
+from typing import Any, Callable, DefaultDict, Dict, List, Optional, Set, Tuple
 from document_extractor.email_inspector import EmailArchiveInspector
 from document_extractor.office_extractor import OfficeAndDocumentExtractor
+from document_extractor.outlook_pst_helpers import (
+    extract_pst_pdfs,
+    format_pst_period,
+    walk_pst_folder_recursive,
+)
 from document_extractor.text_cleaning import TextCleaningUtils
+
+ProgressCallback = Callable[[int, int], None]
 
 
 class OutlookArchiveExtractor:
@@ -156,33 +164,6 @@ class OutlookArchiveExtractor:
             if msg_obj is not None and hasattr(msg_obj, "close"):
                 msg_obj.close()
 
-    @staticmethod
-    def _format_pst_period(msg: Any) -> Tuple[str, str]:
-        """Extrait (période AAAA-MM, date affichable) d'un message PST/OST."""
-        dt_obj = getattr(msg, "delivery_time", None) or getattr(
-            msg, "creation_time", None
-        )
-        if hasattr(dt_obj, "strftime"):
-            return dt_obj.strftime("%Y-%m"), dt_obj.strftime("%Y-%m-%d %H:%M:%S")
-        raw_dt: str = str(dt_obj or "")
-        return (
-            TextCleaningUtils.detect_period(raw_dt) or "Date_Inconnue",
-            raw_dt or "Date inconnue",
-        )
-
-    def _extract_pst_pdfs(self, msg: Any) -> List[str]:
-        """Extrait le texte des pièces jointes PDF d'un message PST/OST."""
-        pdfs: List[str] = []
-        for j in range(int(getattr(msg, "number_of_attachments", 0) or 0)):
-            att = msg.get_attachment(j)
-            fn: str = str(getattr(att, "name", "") or "")
-            sz: int = int(getattr(att, "size", 0) or 0)
-            if fn.lower().endswith(".pdf") and sz > 0 and hasattr(att, "read_buffer"):
-                pt = self._extract_pdf_bytes(att.read_buffer(sz), fn)
-                if pt:
-                    pdfs.append(pt)
-        return pdfs
-
     def _parse_pst_message(
         self,
         msg: Any,
@@ -203,11 +184,11 @@ class OutlookArchiveExtractor:
         self._collect_emails([sender_s, hdrs_raw], msg_mails, discovered_emails)
         if allowed_emails and msg_mails and not (msg_mails & allowed_emails):
             return None
-        period, dt_lbl = self._format_pst_period(msg)
+        period, dt_lbl = format_pst_period(msg)
         body: str = self._decode_html_or_text(
             getattr(msg, "plain_text_body", ""), getattr(msg, "html_body", None)
         )
-        pdfs: List[str] = self._extract_pst_pdfs(msg)
+        pdfs: List[str] = extract_pst_pdfs(msg, self._extract_pdf_bytes)
         if not body and not pdfs:
             return None
         from_ln: str = f"DE : {sender_s}\n" if sender_s else ""
@@ -218,42 +199,14 @@ class OutlookArchiveExtractor:
             f" {subj}\n{from_ln}{'-' * 40}\n{body}{att_s}\n\n",
         )
 
-    def _walk_pst_folder(
-        self,
-        folder: Any,
-        fname: str,
-        allowed_emails: Optional[Set[str]],
-        discovered_emails: Set[str],
-        by_month: DefaultDict[str, List[str]],
-        allowed_subjects: Optional[Set[str]] = None,
-    ) -> None:
-        """Parcourt récursivement messages, pièces jointes PDF et sous-dossiers PST."""
-        for idx in range(int(getattr(folder, "number_of_sub_messages", 0) or 0)):
-            item = self._parse_pst_message(
-                folder.get_sub_message(idx),
-                fname,
-                allowed_emails,
-                discovered_emails,
-                allowed_subjects,
-            )
-            if item:
-                by_month[item[0]].append(item[1])
-        for s_idx in range(int(getattr(folder, "number_of_sub_folders", 0) or 0)):
-            self._walk_pst_folder(
-                folder.get_sub_folder(s_idx),
-                fname,
-                allowed_emails,
-                discovered_emails,
-                by_month,
-                allowed_subjects,
-            )
-
     def extract_pst_or_ost(
         self,
         file_path: str,
         allowed_emails: Optional[Set[str]],
         discovered_emails: Set[str],
         allowed_subjects: Optional[Set[str]] = None,
+        on_progress: Optional[ProgressCallback] = None,
+        stop_event: Optional[threading.Event] = None,
     ) -> Tuple[Dict[str, List[str]], Optional[str]]:
         """Extrait l'ensemble des courriels d'une archive .pst ou .ost par mois."""
         try:
@@ -267,13 +220,15 @@ class OutlookArchiveExtractor:
             pst_file.open(file_path)
             root = pst_file.get_root_folder()
             if root is not None:
-                self._walk_pst_folder(
+                walk_pst_folder_recursive(
                     root,
-                    fname,
-                    allowed_emails,
-                    discovered_emails,
+                    lambda m: self._parse_pst_message(
+                        m, fname, allowed_emails, discovered_emails, allowed_subjects
+                    ),
                     by_month,
-                    allowed_subjects,
+                    list((0,)),
+                    on_progress,
+                    stop_event,
                 )
             return dict(by_month), None
         except Exception as exc:

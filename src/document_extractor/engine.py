@@ -2,7 +2,6 @@
 # Copyright (C) 2026 Utilisateur_A
 """Façade publique DocumentExtractor orchestrant tous les formats."""
 
-import json
 import os
 import threading
 from typing import Any, Callable, Dict, FrozenSet, Optional, Set
@@ -15,18 +14,24 @@ from document_extractor.document_dispatch import (
 )
 from document_extractor.email_extractor import EmailArchiveExtractor
 from document_extractor.email_inspector import EmailArchiveInspector
-from document_extractor.models import ExtractedDocument, ExtractionBatchResult
+from document_extractor.engine_comm_dispatch import (
+    dispatch_chat_json_or_vtt,
+    dispatch_email_archive,
+    dispatch_sms_xml,
+    is_chat_title_allowed,
+)
+from document_extractor.models import ExtractionBatchResult
 from document_extractor.office_extractor import OfficeAndDocumentExtractor
 from document_extractor.outlook_extractor import OutlookArchiveExtractor
 from document_extractor.sms_extractor import SmsXmlExtractor
 from document_extractor.teams_extractor import TeamsChatExtractor
 from document_extractor.text_cleaning import TextCleaningUtils
 
+ProgressCallback = Callable[[int, int], None]
+
 
 class DocumentExtractor:
-    """
-    Façade unifiée d'extraction multi-formats (PDF/OCR, Office, Mails, SMS, Chats).
-    """
+    """Façade unifiée d'extraction multi-formats (PDF, Office, Mails, SMS, Chats)."""
 
     SUPPORTED_EXTENSIONS: FrozenSet[str] = frozenset(
         {
@@ -79,8 +84,7 @@ class DocumentExtractor:
         """Indique si l'extension du fichier est prise en charge."""
         if not file_path or not os.path.isfile(file_path):
             return False
-        ext: str = os.path.splitext(file_path)[-1].lower()
-        return ext in cls.SUPPORTED_EXTENSIONS
+        return os.path.splitext(file_path)[-1].lower() in cls.SUPPORTED_EXTENSIONS
 
     @staticmethod
     def is_contact_catalog(file_path: str) -> bool:
@@ -94,8 +98,7 @@ class DocumentExtractor:
 
     @staticmethod
     def inspect_email_archive(
-        file_path: str,
-        on_progress: Optional[Callable[[int], None]] = None,
+        file_path: str, on_progress: Optional[Callable[[int], None]] = None
     ) -> Optional[Dict[str, Any]]:
         """Retourne les correspondants et fils de discussion d'une archive e-mail."""
         return EmailArchiveInspector.inspect_email_archive(
@@ -115,113 +118,49 @@ class DocumentExtractor:
         for m_e in TextCleaningUtils.REGEX_EMAIL.finditer(text):
             res.discovered_emails.add(m_e.group(0).strip().lower())
 
-    def _is_chat_title_allowed(
-        self, file_path: str, allowed_chat_titles: Optional[Set[str]]
-    ) -> bool:
-        """Vérifie si le titre de la conversation est autorisé."""
-        if allowed_chat_titles is None:
-            return True
-        meta = ChatFileInspector.inspect_chat_file(file_path)
-        if not meta:
-            return True
-        norm_t: str = TextCleaningUtils.normalize_word(str(meta.get("title") or ""))
-        return norm_t in allowed_chat_titles
-
-    def _extract_chat_json_or_vtt(
+    def _route_structured_comm(
         self,
         file_path: str,
         fname: str,
         stem: str,
         ext: str,
-        allowed_chat_names: Optional[Set[str]],
-        allowed_chat_titles: Optional[Set[str]],
+        filters: Dict[str, Any],
         res: ExtractionBatchResult,
+        on_progress: Optional[ProgressCallback],
     ) -> bool:
-        """Extrait une conversation JSON ou une transcription WebVTT Teams."""
-        if ext == ".json":
-            if fname.lower() not in {
-                "user_info.json",
-                "group_info.json",
-            } and self._is_chat_title_allowed(file_path, allowed_chat_titles):
-                with open(file_path, "r", encoding="utf-8", errors="ignore") as f_j:
-                    payload = json.load(f_j)
-                buckets = (
-                    self.teams.extract_teams_json(
-                        file_path, payload, res.discovered_emails
-                    )
-                    if self.teams.is_teams_json_payload(payload)
-                    else self.chats.extract_json_chat(
-                        file_path, payload, allowed_chat_names
-                    )
-                )
-                for per, body in sorted(buckets.items()):
-                    self._collect_identifiers(body, res)
-                    res.documents.append(
-                        ExtractedDocument(
-                            per, "Chats", f"chat_{stem}.txt", body, file_path
-                        )
-                    )
+        """Traite les formats structurés (XML SMS, courriels, chats JSON/VTT)."""
+        if ext == ".xml":
+            dispatch_sms_xml(
+                self.sms, file_path, stem, filters["phones"], res, on_progress
+            )
             return True
-        if ext == ".vtt" and self.teams.is_teams_vtt_file(file_path):
-            if self._is_chat_title_allowed(file_path, allowed_chat_titles):
-                vtt_txt, vtt_per = self.teams.extract_teams_vtt(file_path)
-                if vtt_txt:
-                    self._collect_identifiers(vtt_txt, res)
-                    res.documents.append(
-                        ExtractedDocument(
-                            vtt_per, "Chats", f"chat_{stem}.txt", vtt_txt, file_path
-                        )
-                    )
+        if ext in {".eml", ".mbox", ".msg", ".pst", ".ost"}:
+            dispatch_email_archive(
+                self.emails,
+                self.outlook,
+                self.stop_event,
+                file_path,
+                stem,
+                ext,
+                filters["emails"],
+                filters["subjects"],
+                res,
+                on_progress,
+            )
             return True
-        return False
-
-    def _extract_email_archive(
-        self,
-        file_path: str,
-        stem: str,
-        ext: str,
-        allowed_emails: Optional[Set[str]],
-        allowed_email_subjects: Optional[Set[str]],
-        res: ExtractionBatchResult,
-    ) -> None:
-        """Extrait une archive ou un message e-mail filtré par contacts et objets."""
-        if ext in {".eml", ".mbox"}:
-            by_m, err = self.emails.extract_eml_or_mbox(
-                file_path, allowed_emails, res.discovered_emails, allowed_email_subjects
-            )
-        elif ext == ".msg":
-            by_m, err = self.outlook.extract_msg(
-                file_path, allowed_emails, res.discovered_emails, allowed_email_subjects
-            )
-        else:
-            by_m, err = self.outlook.extract_pst_or_ost(
-                file_path, allowed_emails, res.discovered_emails, allowed_email_subjects
-            )
-        if err:
-            res.warnings.append(err)
-        for per, blocks in sorted(by_m.items()):
-            res.documents.append(
-                ExtractedDocument(
-                    per, "Emails", f"emails_{stem}.txt", "".join(blocks), file_path
-                )
-            )
-
-    def _extract_sms_xml(
-        self,
-        file_path: str,
-        stem: str,
-        allowed_phones: Optional[Dict[str, str]],
-        res: ExtractionBatchResult,
-    ) -> None:
-        """Extrait un export SMS XML dans le résultat."""
-        by_m, errs = self.sms.extract_sms_xml(
-            file_path, allowed_phones, res.discovered_phones
+        return dispatch_chat_json_or_vtt(
+            self.chats,
+            self.teams,
+            file_path,
+            fname,
+            stem,
+            ext,
+            filters["chat_names"],
+            filters["chat_titles"],
+            self._collect_identifiers,
+            res,
+            on_progress,
         )
-        res.warnings.extend(errs)
-        for per, body in sorted(by_m.items()):
-            res.documents.append(
-                ExtractedDocument(per, "SMS", f"sms_{stem}.txt", body, file_path)
-            )
 
     def extract_file(
         self,
@@ -231,6 +170,7 @@ class DocumentExtractor:
         allowed_chat_names: Optional[Set[str]] = None,
         allowed_chat_titles: Optional[Set[str]] = None,
         allowed_email_subjects: Optional[Set[str]] = None,
+        on_progress: Optional[ProgressCallback] = None,
     ) -> ExtractionBatchResult:
         """Extrait un fichier source et retourne un ExtractionBatchResult."""
         if not os.path.isfile(file_path):
@@ -239,36 +179,35 @@ class DocumentExtractor:
         fname: str = os.path.basename(file_path)
         stem, ext_raw = os.path.splitext(fname)
         ext: str = ext_raw.lower()
-        if ext == ".xml":
-            self._extract_sms_xml(file_path, stem, allowed_phones, res)
-            return res
-        if ext in {".eml", ".mbox", ".msg", ".pst", ".ost"}:
-            self._extract_email_archive(
-                file_path, stem, ext, allowed_emails, allowed_email_subjects, res
-            )
-            return res
-        if self._extract_chat_json_or_vtt(
-            file_path, fname, stem, ext, allowed_chat_names, allowed_chat_titles, res
+        filters: Dict[str, Any] = {
+            "phones": allowed_phones,
+            "emails": allowed_emails,
+            "chat_names": allowed_chat_names,
+            "chat_titles": allowed_chat_titles,
+            "subjects": allowed_email_subjects,
+        }
+        if self._route_structured_comm(
+            file_path, fname, stem, ext, filters, res, on_progress
         ):
             return res
         if ext == ".csv" and self.chats.is_contact_catalog(file_path):
             return res
-        if ext in {".html", ".htm", ".txt", ".md", ".csv", ".log"}:
-            if (
-                dispatch_html_or_whatsapp(
-                    self.chats,
-                    file_path,
-                    fname,
-                    ext,
-                    allowed_chat_names,
-                    allowed_chat_titles,
-                    self._is_chat_title_allowed,
-                    self._collect_identifiers,
-                    res,
-                )
-                is not None
-            ):
-                return res
+        if (
+            ext in {".html", ".htm", ".txt", ".md", ".csv", ".log"}
+            and dispatch_html_or_whatsapp(
+                self.chats,
+                file_path,
+                fname,
+                ext,
+                allowed_chat_names,
+                allowed_chat_titles,
+                is_chat_title_allowed,
+                self._collect_identifiers,
+                res,
+            )
+            is not None
+        ):
+            return res
         extract_office_fallback(
             self.office, file_path, fname, stem, ext, self._collect_identifiers, res
         )

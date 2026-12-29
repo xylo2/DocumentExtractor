@@ -10,10 +10,12 @@ from email.utils import getaddresses, parsedate_to_datetime
 import mailbox
 import os
 import re
-from typing import Any, DefaultDict, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, DefaultDict, Dict, List, Optional, Set, Tuple
 from document_extractor.email_inspector import EmailArchiveInspector
 from document_extractor.office_extractor import OfficeAndDocumentExtractor
 from document_extractor.text_cleaning import TextCleaningUtils
+
+ProgressCallback = Callable[[int, int], None]
 
 
 class EmailArchiveExtractor:
@@ -136,6 +138,7 @@ class EmailArchiveExtractor:
         allowed_emails: Optional[Set[str]],
         discovered_emails: Set[str],
         allowed_subjects: Optional[Set[str]] = None,
+        on_progress: Optional[ProgressCallback] = None,
     ) -> Tuple[Dict[str, List[str]], Optional[str]]:
         """Extrait les messages d'un fichier .eml ou .mbox classés par mois AAAA-MM."""
         fname: str = os.path.basename(file_path)
@@ -151,7 +154,9 @@ class EmailArchiveExtractor:
             else:
                 mbox_h = mailbox.mbox(file_path)
                 msgs = mbox_h
-            for msg in msgs:
+            for idx, msg in enumerate(msgs, start=1):
+                if on_progress is not None and (idx == 1 or idx % 15 == 0):
+                    on_progress(idx, 0)
                 item = self._format_mime_message(
                     msg, fname, allowed_emails, discovered_emails, allowed_subjects
                 )
