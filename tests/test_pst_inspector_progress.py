@@ -24,8 +24,7 @@ class _FakePstMessage:
         self.subject = f"Sujet {label} {idx}"
         self.sender_name = "Alice Martin"
         self.transport_headers = (
-            f"From: Alice <alice{idx}@example.org>\r\n"
-            f"To: Bob <bob@example.org>\r\n"
+            f"From: Alice <alice{idx}@example.org>\r\nTo: Bob <bob@example.org>\r\n"
         )
 
 

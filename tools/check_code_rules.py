@@ -43,7 +43,9 @@ def check_file(filepath: str, check_docstrings: bool = True) -> List[str]:
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             if not ast.get_docstring(node):
-                errors.append(f"{rel}:{node.lineno}: docstring manquante sur {node.name}")
+                errors.append(
+                    f"{rel}:{node.lineno}: docstring manquante sur {node.name}"
+                )
     return errors
 
 

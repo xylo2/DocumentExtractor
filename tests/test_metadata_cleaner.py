@@ -46,6 +46,7 @@ class TestMetadataCleaner(unittest.TestCase):
         png_clean: str = os.path.join(self.tmp_root, "capture_clean.png")
         self.assertTrue(MetadataCleaner.clean_file(png_src, png_clean))
         self.assertEqual(MetadataCleaner.inspect_file(png_clean)["findings"], [])
+
     def test_inspect_and_clean_docx_and_pdf(self) -> None:
         """Vérifie la détection et la purge des métadonnées sur DOCX, PDF et TXT."""
         docx_src: str = os.path.join(self.tmp_root, "note.docx")
@@ -87,8 +88,17 @@ class TestMetadataCleaner(unittest.TestCase):
         with open(txt_src, "w", encoding="utf-8") as f_txt:
             f_txt.write("Texte brut")
         self.assertEqual(MetadataCleaner.inspect_file(txt_src)["findings"], [])
-        self.assertFalse(MetadataCleaner.clean_file(txt_src, os.path.join(self.tmp_root, "brut_out.txt")))
-        self.assertEqual(MetadataCleaner.inspect_file(os.path.join(self.tmp_root, "absent.pdf"))["findings"], [])
+        self.assertFalse(
+            MetadataCleaner.clean_file(
+                txt_src, os.path.join(self.tmp_root, "brut_out.txt")
+            )
+        )
+        self.assertEqual(
+            MetadataCleaner.inspect_file(os.path.join(self.tmp_root, "absent.pdf"))[
+                "findings"
+            ],
+            [],
+        )
 
     def test_corrupted_files_and_directory_name_collisions(self) -> None:
         """Vérifie le repli sur fichiers corrompus et les collisions de noms."""
@@ -102,7 +112,11 @@ class TestMetadataCleaner(unittest.TestCase):
             with open(bad_p, "wb") as f_bad:
                 f_bad.write(b"contenu invalide")
             self.assertEqual(MetadataCleaner.inspect_file(bad_p)["findings"], [])
-            self.assertFalse(MetadataCleaner.clean_file(bad_p, os.path.join(self.tmp_root, f"out{ext}")))
+            self.assertFalse(
+                MetadataCleaner.clean_file(
+                    bad_p, os.path.join(self.tmp_root, f"out{ext}")
+                )
+            )
 
         for target_p, author_val in (
             (os.path.join(src_dir, "piece.pdf"), "Auteur_A"),
@@ -115,6 +129,8 @@ class TestMetadataCleaner(unittest.TestCase):
             d.close()
 
         out_dir: str = os.path.join(self.tmp_root, "propres")
-        nb_tot, nb_cl, _ = MetadataCleaner.clean_directory_copies(src_dir, out_dir, extra_files=[os.path.join(extra_dir, "piece.pdf")])
+        nb_tot, nb_cl, _ = MetadataCleaner.clean_directory_copies(
+            src_dir, out_dir, extra_files=[os.path.join(extra_dir, "piece.pdf")]
+        )
         self.assertEqual((nb_tot, nb_cl), (2, 2))
         self.assertIn("propre_piece_2.pdf", os.listdir(out_dir))

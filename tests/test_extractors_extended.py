@@ -19,7 +19,9 @@ class TestExtractorsExtended(unittest.TestCase):
     def test_negative_filtering_on_emails_and_whatsapp(self) -> None:
         """Vérifie que les expéditeurs hors liste blanche sont strictement ignorés."""
         with tempfile.TemporaryDirectory(prefix="test_neg_filt_") as tmp_dir:
-            ext = DocumentExtractor(ExtractorConfig(enable_ocr=False, enable_audio=False))
+            ext = DocumentExtractor(
+                ExtractorConfig(enable_ocr=False, enable_audio=False)
+            )
 
             mbox_p: str = os.path.join(tmp_dir, "archive.mbox")
             mb = mailbox.mbox(mbox_p)
@@ -34,7 +36,9 @@ class TestExtractorsExtended(unittest.TestCase):
                 mb.add(msg)
             mb.close()
 
-            res_mb = ext.extract_file(mbox_p, allowed_emails={"autorise@exemple.invalid"})
+            res_mb = ext.extract_file(
+                mbox_p, allowed_emails={"autorise@exemple.invalid"}
+            )
             self.assertEqual(len(res_mb.documents), 1)
             content_mb: str = next(iter(res_mb.documents)).content
             self.assertIn("Message pertinent à conserver.", content_mb)
@@ -54,16 +58,28 @@ class TestExtractorsExtended(unittest.TestCase):
     def test_text_cleaning_periods_and_empty_documents(self) -> None:
         """Valide le nettoyage mojibake, les périodes FR et les fichiers vides."""
         self.assertEqual(TextCleaningUtils.clean_text(""), "")
-        self.assertEqual(TextCleaningUtils.clean_text("RÃ©union Ã  10h"), "Réunion à 10h")
-        self.assertEqual(TextCleaningUtils.detect_period("Acte du 12 octobre 2024"), "2024-10")
-        self.assertEqual(TextCleaningUtils.detect_period("Note du 14/06/2023"), "2023-06")
+        self.assertEqual(
+            TextCleaningUtils.clean_text("RÃ©union Ã  10h"), "Réunion à 10h"
+        )
+        self.assertEqual(
+            TextCleaningUtils.detect_period("Acte du 12 octobre 2024"), "2024-10"
+        )
+        self.assertEqual(
+            TextCleaningUtils.detect_period("Note du 14/06/2023"), "2023-06"
+        )
         self.assertIsNone(TextCleaningUtils.detect_period("Texte sans date"))
         self.assertEqual(TextCleaningUtils.resolve_period("Sans date"), "Date_Inconnue")
-        self.assertEqual(SmsXmlExtractor.normalize_phone("0032470123456"), "+32470123456")
-        self.assertEqual(MultiPlatformChatExtractor._ts_to_period(1718442000000), "2024-06")
+        self.assertEqual(
+            SmsXmlExtractor.normalize_phone("0032470123456"), "+32470123456"
+        )
+        self.assertEqual(
+            MultiPlatformChatExtractor._ts_to_period(1718442000000), "2024-06"
+        )
 
         with tempfile.TemporaryDirectory(prefix="test_doc_txt_") as tmp_dir:
-            ext = DocumentExtractor(ExtractorConfig(enable_ocr=False, enable_audio=False))
+            ext = DocumentExtractor(
+                ExtractorConfig(enable_ocr=False, enable_audio=False)
+            )
             with self.assertRaises(FileNotFoundError):
                 ext.extract_file(os.path.join(tmp_dir, "introuvable.txt"))
 

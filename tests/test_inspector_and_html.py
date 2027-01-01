@@ -37,20 +37,51 @@ class TestInspectorAndHtml(unittest.TestCase):
 
             vtt_p: str = os.path.join(tmp_dir, "reunion.vtt")
             with open(vtt_p, "w", encoding="utf-8") as f_v:
-                f_v.write("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n<v Utilisateur_A>Salut</v>\n")
-            self.assertEqual(DocumentExtractor.inspect_chat_file(vtt_p)["platform"], "Microsoft Teams")  # type: ignore[index]
+                f_v.write(
+                    "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n<v Utilisateur_A>Salut</v>\n"
+                )
+            self.assertEqual(
+                DocumentExtractor.inspect_chat_file(vtt_p)["platform"],
+                "Microsoft Teams",
+            )  # type: ignore[index]
 
             wa_p: str = os.path.join(tmp_dir, "_chat.txt")
             with open(wa_p, "w", encoding="utf-8") as f_w:
                 f_w.write("12/06/2024, 10:00 - Utilisateur_A: Test WA\n")
-            self.assertEqual(DocumentExtractor.inspect_chat_file(wa_p)["platform"], "WhatsApp")  # type: ignore[index]
+            self.assertEqual(
+                DocumentExtractor.inspect_chat_file(wa_p)["platform"], "WhatsApp"
+            )  # type: ignore[index]
 
             for fn, payload, expected_plat in (
-                ("discord.json", {"guild": {"name": "Srv"}, "messages": [{"author": "A", "content": "Hi"}]}, "Discord"),
-                ("tg.json", {"type": "personal_chat", "name": "TG", "messages": [{"from": "B", "text": "Ok"}]}, "Telegram"),
-                ("teams.json", {"conversations": [], "messages": [{"creator": {"name": "C"}, "text": "Yo"}]}, "Microsoft Teams"),
+                (
+                    "discord.json",
+                    {
+                        "guild": {"name": "Srv"},
+                        "messages": [{"author": "A", "content": "Hi"}],
+                    },
+                    "Discord",
+                ),
+                (
+                    "tg.json",
+                    {
+                        "type": "personal_chat",
+                        "name": "TG",
+                        "messages": [{"from": "B", "text": "Ok"}],
+                    },
+                    "Telegram",
+                ),
+                (
+                    "teams.json",
+                    {
+                        "conversations": [],
+                        "messages": [{"creator": {"name": "C"}, "text": "Yo"}],
+                    },
+                    "Microsoft Teams",
+                ),
             ):
                 jp: str = os.path.join(tmp_dir, fn)
                 with open(jp, "w", encoding="utf-8") as f_j:
                     json.dump(payload, f_j)
-                self.assertEqual(DocumentExtractor.inspect_chat_file(jp)["platform"], expected_plat)  # type: ignore[index]
+                self.assertEqual(
+                    DocumentExtractor.inspect_chat_file(jp)["platform"], expected_plat
+                )  # type: ignore[index]

@@ -18,8 +18,14 @@ def fix_markdown_docs(base_dir: str) -> List[str]:
     """Restaure les sous-domaines et chemins dans README.md et docs/."""
     gh: str = _u("", "github.com")
     replacements: List[Tuple[str, str]] = [
-        (f"[AudioTranscriber]({gh})", f"[AudioTranscriber]({_u('', 'github.com', '/xylo2/AudioTranscriber')})"),
-        (f"[DocumentExtractor]({gh})", f"[DocumentExtractor]({_u('', 'github.com', '/xylo2/DocumentExtractor')})"),
+        (
+            f"[AudioTranscriber]({gh})",
+            f"[AudioTranscriber]({_u('', 'github.com', '/xylo2/AudioTranscriber')})",
+        ),
+        (
+            f"[DocumentExtractor]({gh})",
+            f"[DocumentExtractor]({_u('', 'github.com', '/xylo2/DocumentExtractor')})",
+        ),
     ]
     updated: List[str] = []
     for rel in ("README.md", "docs/DOCUMENT_EXTRACTOR_INTERFACE.md"):

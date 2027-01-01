@@ -162,6 +162,44 @@ class DocumentExtractor:
             on_progress,
         )
 
+    def _extract_document_or_chat_text(
+        self,
+        file_path: str,
+        fname: str,
+        stem: str,
+        ext: str,
+        filters: Dict[str, Any],
+        res: ExtractionBatchResult,
+        on_progress: Optional[ProgressCallback],
+    ) -> None:
+        """Extrait un fil HTML/WhatsApp ou un document bureautique/PDF."""
+        if (
+            ext in {".html", ".htm", ".txt", ".md", ".csv", ".log"}
+            and dispatch_html_or_whatsapp(
+                self.chats,
+                file_path,
+                fname,
+                ext,
+                filters["chat_names"],
+                filters["chat_titles"],
+                is_chat_title_allowed,
+                self._collect_identifiers,
+                res,
+            )
+            is not None
+        ):
+            return
+        extract_office_fallback(
+            self.office,
+            file_path,
+            fname,
+            stem,
+            ext,
+            self._collect_identifiers,
+            res,
+            on_progress=on_progress,
+        )
+
     def extract_file(
         self,
         file_path: str,
@@ -192,23 +230,7 @@ class DocumentExtractor:
             return res
         if ext == ".csv" and self.chats.is_contact_catalog(file_path):
             return res
-        if (
-            ext in {".html", ".htm", ".txt", ".md", ".csv", ".log"}
-            and dispatch_html_or_whatsapp(
-                self.chats,
-                file_path,
-                fname,
-                ext,
-                allowed_chat_names,
-                allowed_chat_titles,
-                is_chat_title_allowed,
-                self._collect_identifiers,
-                res,
-            )
-            is not None
-        ):
-            return res
-        extract_office_fallback(
-            self.office, file_path, fname, stem, ext, self._collect_identifiers, res
+        self._extract_document_or_chat_text(
+            file_path, fname, stem, ext, filters, res, on_progress
         )
         return res

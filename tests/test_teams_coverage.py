@@ -15,7 +15,9 @@ class TestTeamsCoverage(unittest.TestCase):
 
     def test_teams_conversations_list_and_vtt_guards(self) -> None:
         """Valide les exports Teams (conversations, liste plate, VTT et erreurs)."""
-        self.assertTrue(TeamsChatExtractor.is_teams_json_payload([{"imdisplayname": "A"}]))
+        self.assertTrue(
+            TeamsChatExtractor.is_teams_json_payload([{"imdisplayname": "A"}])
+        )
         self.assertFalse(TeamsChatExtractor.is_teams_json_payload({"other": 1}))
 
         with tempfile.TemporaryDirectory(prefix="test_teams_cov_") as tmp_dir:
@@ -28,7 +30,9 @@ class TestTeamsCoverage(unittest.TestCase):
             txt_empty, _ = TeamsChatExtractor.extract_teams_vtt(empty_vtt)
             self.assertEqual(txt_empty, "")
 
-            ext = DocumentExtractor(ExtractorConfig(enable_ocr=False, enable_audio=False))
+            ext = DocumentExtractor(
+                ExtractorConfig(enable_ocr=False, enable_audio=False)
+            )
             conv_p: str = os.path.join(tmp_dir, "teams_convs.json")
             with open(conv_p, "w", encoding="utf-8") as f_tc:
                 json.dump(
@@ -41,7 +45,12 @@ class TestTeamsCoverage(unittest.TestCase):
                                     {
                                         "messageType": "RichText/Html",
                                         "createdDateTime": "2024-11-05T10:00:00Z",
-                                        "from": {"user": {"displayName": "Utilisateur_A", "email": "test1@exemple.invalid"}},
+                                        "from": {
+                                            "user": {
+                                                "displayName": "Utilisateur_A",
+                                                "email": "test1@exemple.invalid",
+                                            }
+                                        },
                                         "content": "<p>Message canal</p>",
                                     },
                                 ],
@@ -57,7 +66,14 @@ class TestTeamsCoverage(unittest.TestCase):
             flat_p: str = os.path.join(tmp_dir, "teams_flat.json")
             with open(flat_p, "w", encoding="utf-8") as f_fl:
                 json.dump(
-                    [{"messageType": "text", "originalarrivaltime": "2024-12-01T08:00:00Z", "imdisplayname": "Utilisateur_B", "content": "Note directe"}],
+                    [
+                        {
+                            "messageType": "text",
+                            "originalarrivaltime": "2024-12-01T08:00:00Z",
+                            "imdisplayname": "Utilisateur_B",
+                            "content": "Note directe",
+                        }
+                    ],
                     f_fl,
                 )
             res_flat = ext.extract_file(flat_p)

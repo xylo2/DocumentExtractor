@@ -18,9 +18,15 @@ class TestDocumentExtractor(unittest.TestCase):
     def test_extract_docx_pdf_and_image_with_ocr(self) -> None:
         """Valide l'extraction DOCX (paragraphes + tableaux), PDF (natif + OCR) et images."""
         with tempfile.TemporaryDirectory(prefix="test_doc_ext_") as tmp_dir:
-            ext = DocumentExtractor(ExtractorConfig(enable_ocr=True, enable_audio=False))
-            ext.office._ocr_engine = lambda _b: SimpleNamespace(txts=["Texte OCR détecté"])
-            self.assertFalse(DocumentExtractor.is_supported_file(os.path.join(tmp_dir, "absent.txt")))
+            ext = DocumentExtractor(
+                ExtractorConfig(enable_ocr=True, enable_audio=False)
+            )
+            ext.office._ocr_engine = lambda _b: SimpleNamespace(
+                txts=["Texte OCR détecté"]
+            )
+            self.assertFalse(
+                DocumentExtractor.is_supported_file(os.path.join(tmp_dir, "absent.txt"))
+            )
 
             docx_p: str = os.path.join(tmp_dir, "2024-06_compte_rendu.docx")
             doc = docx.Document()
@@ -48,6 +54,7 @@ class TestDocumentExtractor(unittest.TestCase):
                 f_i.write(b"\x89PNG\r\n\x1a\nfake")
             res_img = ext.extract_file(img_p)
             self.assertEqual(next(iter(res_img.documents)).category, "Images")
+
     def test_extract_sms_xxe_eml_pdf_attachment_whatsapp_and_teams(self) -> None:
         """Valide SMS XML, inspection SMS, XXE, EML+PDF, WhatsApp et Teams."""
         with tempfile.TemporaryDirectory(prefix="test_doc_comm_") as tmp_dir:
@@ -76,8 +83,7 @@ class TestDocumentExtractor(unittest.TestCase):
 
             xxe_p: str = os.path.join(tmp_dir, "xxe.xml")
             xxe_xml: str = (
-                '<?xml version="1.0"?>'
-                '<!DOCTYPE sms [<!ENTITY xxe "x">]><smses/>'
+                '<?xml version="1.0"?><!DOCTYPE sms [<!ENTITY xxe "x">]><smses/>'
             )
             with open(xxe_p, "w", encoding="utf-8") as f_x:
                 f_x.write(xxe_xml)
@@ -102,9 +108,7 @@ class TestDocumentExtractor(unittest.TestCase):
             )
             with open(eml_p, "wb") as f_e:
                 f_e.write(msg.as_bytes())
-            res_eml = ext.extract_file(
-                eml_p, allowed_emails={"test1@exemple.invalid"}
-            )
+            res_eml = ext.extract_file(eml_p, allowed_emails={"test1@exemple.invalid"})
             eml_body: str = next(iter(res_eml.documents)).content
             self.assertIn("Ordonnance PDF jointe", eml_body)
 

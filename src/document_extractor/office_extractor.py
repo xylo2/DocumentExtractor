@@ -4,8 +4,10 @@
 
 import os
 import re
-from typing import Any, List, Optional, Tuple
+from typing import Any, Callable, List, Optional, Tuple
 from document_extractor.text_cleaning import TextCleaningUtils
+
+ProgressCallback = Callable[[int, int], None]
 
 
 class OfficeAndDocumentExtractor:
@@ -50,7 +52,11 @@ class OfficeAndDocumentExtractor:
         return "\n".join(lines)
 
     def extract_pdf(
-        self, pdf_source: Any, display_name: str, is_stream: bool = False
+        self,
+        pdf_source: Any,
+        display_name: str,
+        is_stream: bool = False,
+        on_progress: Optional[ProgressCallback] = None,
     ) -> Tuple[Optional[str], Optional[str]]:
         """Extrait le texte natif d'un PDF avec repli OCR par page si nécessaire."""
         import pymupdf
@@ -63,7 +69,10 @@ class OfficeAndDocumentExtractor:
                 else pymupdf.open(pdf_source)
             )
             pages: List[str] = []
-            for idx in range(len(doc)):
+            total_pages: int = len(doc)
+            for idx in range(total_pages):
+                if on_progress is not None:
+                    on_progress(idx + 1, total_pages)
                 page = doc[idx]
                 txt: str = page.get_text("text").strip()
                 if len(txt) >= 30:

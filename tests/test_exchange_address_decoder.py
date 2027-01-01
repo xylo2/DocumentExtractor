@@ -64,7 +64,9 @@ class TestExchangeAddressDecoder(unittest.TestCase):
             self.assertEqual(meta["contacts"].get(imcea_addr), "Lefevre C")
             thread = meta["threads"][0]
             self.assertIn("Lefevre C", thread["participants"])
-            self.assertFalse(any("imceaex-" in p.lower() for p in thread["participants"]))
+            self.assertFalse(
+                any("imceaex-" in p.lower() for p in thread["participants"])
+            )
 
 
 if __name__ == "__main__":

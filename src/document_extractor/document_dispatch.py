@@ -10,6 +10,8 @@ from document_extractor.models import ExtractedDocument, ExtractionBatchResult
 from document_extractor.office_extractor import OfficeAndDocumentExtractor
 from document_extractor.text_cleaning import TextCleaningUtils
 
+ProgressCallback = Callable[[int, int], None]
+
 
 def _append_chat_buckets(
     buckets: Dict[str, str],
@@ -64,10 +66,11 @@ def dispatch_office_or_text(
     file_path: str,
     fname: str,
     ext: str,
+    on_progress: Optional[ProgressCallback] = None,
 ) -> Tuple[Optional[str], Optional[str]]:
     """Extrait les formats bureautiques, PDF, images, agendas ou texte brut."""
     dispatch_map = {
-        ".pdf": lambda: office.extract_pdf(file_path, fname),
+        ".pdf": lambda: office.extract_pdf(file_path, fname, on_progress=on_progress),
         ".docx": lambda: office.extract_docx(file_path),
         ".odt": lambda: office.extract_odt(file_path),
         ".rtf": lambda: office.extract_rtf(file_path),
@@ -93,9 +96,12 @@ def extract_office_fallback(
     ext: str,
     collect_ids_fn: Callable[[str, ExtractionBatchResult], None],
     res: ExtractionBatchResult,
+    on_progress: Optional[ProgressCallback] = None,
 ) -> None:
     """Extrait un document bureautique, PDF, image ou texte brut."""
-    raw_txt, err_msg = dispatch_office_or_text(office, file_path, fname, ext)
+    raw_txt, err_msg = dispatch_office_or_text(
+        office, file_path, fname, ext, on_progress=on_progress
+    )
     if err_msg:
         res.warnings.append(err_msg)
     if raw_txt:
